@@ -385,3 +385,71 @@ test("preview failure can be retried and a late decode after closing releases it
   assert.equal(h.window.objectUrls.size, 0);
   assert.equal(h.window.closedBitmaps, 2);
 });
+
+test("left/right navigate pending setup photos and preserve their captions", async (t) => {
+  const h = await setup(t);
+  await h.files(["first.png", "second.png", "third.png"]);
+  await h.fill("First caption");
+  h.input().setSelectionRange(2, 2);
+  assert.equal((await h.key("ArrowRight")).defaultPrevented, false);
+  assert.match(h.text(), /Photo 1 of 3/);
+  h.input().setSelectionRange(h.input().value.length, h.input().value.length);
+  await h.key("ArrowRight");
+  assert.match(h.text(), /Photo 2 of 3/);
+  assert.equal(h.input().value, "");
+  await h.fill("Second caption");
+  await h.key(">", { ctrlKey: true });
+  h.input().setSelectionRange(0, 0);
+  await h.key("ArrowLeft");
+  assert.equal(h.input().value, "First caption");
+  await h.key("ArrowLeft", { shiftKey: true });
+  assert.match(h.text(), /Photo 1 of 3/);
+  await h.key("Escape");
+  const preview = h.query(".bulk-image-viewport");
+  assert.equal(h.document.activeElement, preview);
+  const previewKey = async (key) => h.window.act(async () => {
+    preview.dispatchEvent(new h.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+  await previewKey("ArrowRight");
+  assert.equal(h.input().value, "Second caption");
+  assert.match(preview.querySelector("img").alt, /rotated 90 degrees/);
+  await previewKey("ArrowRight");
+  await previewKey("ArrowRight");
+  assert.match(h.text(), /Photo 3 of 3/);
+  assert.equal(h.window.saves.length, 0);
+  await previewKey("ArrowLeft");
+  await h.key("Enter", { ctrlKey: true });
+  assert.equal(h.window.saves[0].name, "second.jpg");
+  assert.equal(h.window.saves[0].caption, "Second caption");
+  await previewKey("ArrowLeft");
+  assert.match(h.text(), /Photo 2 of 3/);
+  await h.settleSave();
+  assert.match(h.text(), /Photo 3 of 3/);
+  await h.key("ArrowLeft");
+  assert.match(h.text(), /Photo 1 of 3/);
+  assert.equal(h.input().value, "First caption");
+});
+
+test("setup navigation invalidates the old preview before a rapid save shortcut", async (t) => {
+  const h = await setup(t);
+  await h.files(["first.png", "second.png"]);
+  await h.fill("First caption");
+  h.input().setSelectionRange(h.input().value.length, h.input().value.length);
+  h.window.deferDecode = true;
+  await h.window.act(async () => {
+    h.input().dispatchEvent(new h.window.KeyboardEvent("keydown", {
+      key: "ArrowRight", bubbles: true, cancelable: true,
+    }));
+    h.input().dispatchEvent(new h.window.KeyboardEvent("keydown", {
+      key: "Enter", ctrlKey: true, bubbles: true, cancelable: true,
+    }));
+  });
+  assert.equal(h.window.saves.length, 0);
+  assert.match(h.text(), /Photo 2 of 2/);
+  await h.finishDecode();
+  await h.key("Enter", { ctrlKey: true });
+  assert.equal(h.window.saves[0].name, "second.jpg");
+  await h.settleSave();
+  assert.match(h.text(), /Photo 1 of 2/);
+  assert.equal(h.input().value, "First caption");
+});

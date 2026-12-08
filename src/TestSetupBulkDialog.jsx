@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Icon from "./Icons.jsx";
 import { normalizePhoto, validatePhotoMetadata } from "./photos.js";
+import { currentPendingPhotoIndex, adjacentPendingPhotoIndex, photoArrowDirection } from "./bulk-photo-navigation.js";
 import "./bulk-photos.css";
 import "./test-setup-bulk.css";
 
@@ -18,6 +19,7 @@ export default function TestSetupBulkDialog({
 }) {
   const id = useId();
   const [items, setItems] = useState([]);
+  const [cursorIndex, setCursorIndex] = useState(0);
   const [rejected, setRejected] = useState([]);
   const [prepared, setPrepared] = useState(null);
   const [photoError, setPhotoError] = useState(null);
@@ -32,6 +34,7 @@ export default function TestSetupBulkDialog({
   const chooseRef = useRef(null);
   const captionRef = useRef(null);
   const imageRef = useRef(null);
+  const focusPreviewOnNavigation = useRef(false);
   const completeRef = useRef(null);
   const nextId = useRef(0);
   const mounted = useRef(false);
@@ -47,7 +50,8 @@ export default function TestSetupBulkDialog({
   const dirtyCallback = useRef(onDirtyChange);
   dirtyCallback.current = onDirtyChange;
 
-  const current = items.find((item) => item.status === "pending") || null;
+  const currentIndex = currentPendingPhotoIndex(items, cursorIndex);
+  const current = currentIndex < 0 ? null : items[currentIndex];
   const currentId = current?.id ?? null;
   const quarterTurns = current?.quarterTurns ?? 0;
   const rotationVersion = current?.rotationVersion ?? 0;
@@ -118,8 +122,7 @@ export default function TestSetupBulkDialog({
   useEffect(() => {
     setZoomed(false);
     composing.current = false;
-    if (currentId !== null) captionRef.current?.focus();
-    else completeRef.current?.focus();
+    if (currentId === null) completeRef.current?.focus();
   }, [currentId]);
 
   useEffect(() => {
@@ -154,7 +157,11 @@ export default function TestSetupBulkDialog({
   }, [currentId, quarterTurns, rotationVersion, retry]);
 
   useEffect(() => {
-    if (!saving && !pending && currentId !== null) captionRef.current?.focus();
+    if (!saving && !pending && currentId !== null) {
+      if (focusPreviewOnNavigation.current) imageRef.current?.focus();
+      else captionRef.current?.focus();
+      focusPreviewOnNavigation.current = false;
+    }
   }, [saving, pending, currentId]);
 
   function addFiles(files) {
@@ -180,6 +187,21 @@ export default function TestSetupBulkDialog({
     }
     setRejected(failures);
     if (accepted.length) updateItems((previous) => [...previous, ...accepted]);
+  }
+
+  function advanceAfterReview() {
+    const next = adjacentPendingPhotoIndex(itemsRef.current, currentIndex, 1);
+    setCursorIndex(next < 0 ? 0 : next);
+  }
+
+  function navigatePhoto(direction, fromPreview) {
+    if (!current || savingRef.current || permissions.current.pending) return;
+    const next = adjacentPendingPhotoIndex(itemsRef.current, currentIndex, direction);
+    if (next < 0) return;
+    // A rapid navigation followed by Save must not use the previous image.
+    ++prepareRun.current;
+    focusPreviewOnNavigation.current = fromPreview;
+    setCursorIndex(next);
   }
 
   function changeCaption(value) {
@@ -209,6 +231,7 @@ export default function TestSetupBulkDialog({
       // invalidate an already saved image or its pinned report/revision callback.
       if (!mounted.current) return;
       setLastSaved(`${item.name} saved${caption ? " with its caption" : ""}.`);
+      advanceAfterReview();
       updateItems((previous) => previous.map((entry) => entry.id === item.id
         ? { ...entry, file: null, status: "saved", caption } : entry));
     } catch (cause) {
@@ -224,6 +247,7 @@ export default function TestSetupBulkDialog({
 
   function skip() {
     if (!current || savingRef.current || pending) return;
+    advanceAfterReview();
     ++prepareRun.current;
     updateItems((previous) => previous.map((item) => item.id === currentId
       ? { ...item, status: "skipped" } : item));
@@ -231,6 +255,7 @@ export default function TestSetupBulkDialog({
 
   function reviewSkipped() {
     if (savingRef.current) return;
+    setCursorIndex(0);
     updateItems((previous) => previous.map((item) => item.status === "skipped"
       ? { ...item, status: "pending" } : item));
   }
@@ -249,6 +274,18 @@ export default function TestSetupBulkDialog({
     if (event.defaultPrevented || event.isComposing || event.nativeEvent?.isComposing
       || composing.current || event.keyCode === 229 || event.altKey
       || event.getModifierState?.("AltGraph")) return;
+    if (event.target === captionRef.current && event.key === "Escape" && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      imageRef.current?.focus();
+      return;
+    }
+    const navigation = photoArrowDirection(event, captionRef.current);
+    if (current && navigation) {
+      event.preventDefault();
+      if (!event.repeat) navigatePhoto(navigation, event.target !== captionRef.current);
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       if (!event.repeat) saveAndNext();
@@ -321,7 +358,7 @@ export default function TestSetupBulkDialog({
 
         {current && <>
           <div className="bulk-progress">
-            <span>{savedCount + skippedCount} of {items.length} reviewed</span>
+            <span>Photo {currentIndex + 1} of {items.length} · {savedCount + skippedCount} of {items.length} reviewed</span>
             <progress max={items.length} value={savedCount + skippedCount} aria-label="Photos reviewed" />
             <span>{availableSlots} save {availableSlots === 1 ? "slot" : "slots"} left</span>
           </div>
@@ -329,7 +366,8 @@ export default function TestSetupBulkDialog({
             <div className="bulk-image-panel">
               <div ref={imageRef} className={`bulk-image-viewport${zoomed ? " is-zoomed" : ""}`}
                 role="group" aria-label="Photo preview and rotation" tabIndex={0} aria-busy={!ready && !preparationError}
-                aria-keyshortcuts="Control+< Control+>" aria-describedby={`${id}-rotation-help`}>
+                aria-keyshortcuts="ArrowLeft ArrowRight Control+< Control+>" aria-describedby={`${id}-rotation-help`}
+                onClick={() => imageRef.current?.focus()}>
                 {ready ? <img src={ready.url} alt={`Setup photo: ${current.name}, rotated ${quarterTurns * 90} degrees`} />
                   : <div className="bulk-image-loading">
                     <Icon name="camera" size={28} />
@@ -350,7 +388,7 @@ export default function TestSetupBulkDialog({
                   aria-label="Rotate photo left" onClick={() => rotatePhoto(-1)}><Icon name="rotate-left" size={15} />Rotate left</button>
                 <button type="button" className="button secondary small" disabled={blocked || saving}
                   aria-label="Rotate photo right" onClick={() => rotatePhoto(1)}><Icon name="rotate-right" size={15} />Rotate right</button>
-                <small id={`${id}-rotation-help`}><kbd>Ctrl</kbd> + <kbd>&lt;</kbd> / <kbd>&gt;</kbd> rotates the photo. The saved image keeps this orientation.</small>
+                <small id={`${id}-rotation-help`}><kbd>←</kbd> / <kbd>→</kbd> switches pending photos. <kbd>Ctrl</kbd> + <kbd>&lt;</kbd> / <kbd>&gt;</kbd> rotates the photo. The saved image keeps this orientation.</small>
               </div>
             </div>
             <div className="bulk-assignment">
@@ -359,7 +397,7 @@ export default function TestSetupBulkDialog({
                 value={current.caption} readOnly={readOnly || scopeChanged} disabled={saving || pending}
                 placeholder="Describe the setup or what this image shows…"
                 aria-describedby={`${id}-caption-help ${id}-keyboard`}
-                aria-keyshortcuts="Control+Enter Meta+Enter Control+< Control+>"
+                aria-keyshortcuts="ArrowLeft ArrowRight Control+Enter Meta+Enter Control+< Control+>"
                 onChange={(event) => changeCaption(event.target.value)}
                 onCompositionStart={() => { composing.current = true; }}
                 onCompositionEnd={() => { composing.current = false; }} />
@@ -368,7 +406,7 @@ export default function TestSetupBulkDialog({
                 <span>{current.caption.length}/{MAX_CAPTION}</span>
               </div>
               <div className="bulk-keyboard-hint" id={`${id}-keyboard`}>
-                <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd> saves and moves to the next photo.
+                <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd> saves and moves to the next photo. <kbd>←</kbd> / <kbd>→</kbd> switches photos at text edges. <kbd>Esc</kbd> focuses the preview.
               </div>
               <p className="test-setup-bulk-review-help">Skipped images keep their captions so you can review them again before closing.</p>
               {error && <p className="field-error" role="alert">{error}</p>}

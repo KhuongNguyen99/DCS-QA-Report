@@ -9,6 +9,7 @@ import {
   suggestBulkTargets,
   getBulkSuggestion,
 } from "./bulk-photo-targets.js";
+import { currentPendingPhotoIndex, adjacentPendingPhotoIndex, photoArrowDirection } from "./bulk-photo-navigation.js";
 import "./bulk-photos.css";
 
 const EMPTY_READING = { id: null, status: "idle", matches: [], message: "" };
@@ -22,11 +23,12 @@ const targetDetail = (target) =>
 /** Review a local queue; only a confirmed name sends a photo to the report. */
 export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, readOnly = false }) {
   const [items, setItems] = useState([]);
+  const [cursorIndex, setCursorIndex] = useState(0);
   const [rejected, setRejected] = useState([]);
   const [prepared, setPrepared] = useState(null);
   const [photoError, setPhotoError] = useState(null);
   const [reading, setReading] = useState(EMPTY_READING);
-  const [draft, setDraft] = useState({ id: null, value: "", active: -1 });
+  const [drafts, setDrafts] = useState({});
   const [saveError, setSaveError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [lastSaved, setLastSaved] = useState("");
@@ -37,6 +39,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
   const fileRef = useRef(null);
   const inputRef = useRef(null);
   const imageRef = useRef(null);
+  const focusPreviewOnNavigation = useRef(false);
   const nextId = useRef(0);
   const mounted = useRef(false);
   const savingRef = useRef(false);
@@ -47,7 +50,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
   const runRef = useRef(0);
   const readingRun = useRef(null);
 
-  const currentIndex = items.findIndex((item) => item.status === "pending");
+  const currentIndex = currentPendingPhotoIndex(items, cursorIndex);
   const current = currentIndex < 0 ? null : items[currentIndex];
   const currentId = current?.id ?? null;
   const quarterTurns = current?.quarterTurns ?? 0;
@@ -57,6 +60,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
   const savedCount = items.filter((item) => item.status === "saved").length;
   const skippedCount = items.filter((item) => item.status === "skipped").length;
   const pendingCount = items.length - savedCount - skippedCount;
+  const draft = drafts[currentId] || { id: currentId, value: "", active: -1 };
   const query = draft.id === currentId ? draft.value : "";
   const active = draft.id === currentId ? draft.active : -1;
   const currentReading = reading.id === currentId && reading.rotationVersion === rotationVersion
@@ -116,11 +120,9 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
   }, [pendingCount, saving]);
 
   useEffect(() => {
-    // Rotating an image preserves a name already typed or chosen for it.
-    setDraft({ id: currentId, value: "", active: -1 });
+    // Drafts are keyed by photo so a temporary navigation never discards a name.
     setZoomed(false);
     composing.current = false;
-    if (currentId !== null) inputRef.current?.focus();
   }, [currentId]);
 
   useEffect(() => {
@@ -184,7 +186,11 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
   }, [active]);
 
   useEffect(() => {
-    if (!saving && currentId !== null) inputRef.current?.focus();
+    if (!saving && currentId !== null) {
+      if (focusPreviewOnNavigation.current) imageRef.current?.focus();
+      else inputRef.current?.focus();
+      focusPreviewOnNavigation.current = false;
+    }
   }, [saving, currentId]);
 
   function addFiles(files) {
@@ -201,6 +207,30 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
     }
     setRejected(failures);
     if (accepted.length) setItems((previous) => [...previous, ...accepted]);
+  }
+
+  function setDraft(next) {
+    setDrafts((previous) => ({ ...previous, [next.id]: next }));
+  }
+
+  function advanceAfterReview() {
+    // Continue forward, then return to the earliest remaining photo if necessary.
+    const next = adjacentPendingPhotoIndex(items, currentIndex, 1);
+    setCursorIndex(next < 0 ? 0 : next);
+  }
+
+  function navigatePhoto(direction, fromPreview) {
+    if (!current || savingRef.current) return;
+    const next = adjacentPendingPhotoIndex(items, currentIndex, direction);
+    if (next < 0) return;
+    // Invalidate the old prepared image and OCR before any immediate save key.
+    ++runRef.current;
+    if (readingRun.current) {
+      readingRun.current = null;
+      sessionRef.current?.cancel();
+    }
+    focusPreviewOnNavigation.current = fromPreview;
+    setCursorIndex(next);
   }
 
   function choose(target) {
@@ -231,6 +261,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
       await onPhoto(target.key, ready.photo);
       if (!mounted.current || currentIdRef.current !== id) return;
       setLastSaved(`${current.name} saved to ${target.name}`);
+      advanceAfterReview();
       setItems((previous) => previous.map((item) => item.id === id
         ? { ...item, file: null, status: "saved", targetName: target.name }
         : item));
@@ -249,6 +280,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
 
   function skip() {
     if (!current || savingRef.current) return;
+    advanceAfterReview();
     setItems((previous) => previous.map((item) => item.id === currentId
       ? { ...item, status: "skipped" }
       : item));
@@ -276,6 +308,12 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
     if (event.target === imageRef.current && event.key === "Tab" && !event.shiftKey && !event.ctrlKey) {
       event.preventDefault();
       inputRef.current?.focus();
+      return;
+    }
+    const navigation = photoArrowDirection(event, inputRef.current);
+    if (current && navigation) {
+      event.preventDefault();
+      if (!event.repeat) navigatePhoto(navigation, event.target !== inputRef.current);
       return;
     }
     if (!current || !event.ctrlKey) return;
@@ -386,7 +424,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
             <section className="bulk-image-panel" aria-label="Photo preview">
               <div ref={imageRef} className={`bulk-image-viewport ${zoomed ? "is-zoomed" : ""}`}
                 role="group" aria-label="Photo preview and rotation" aria-describedby="bulk-rotation-hint"
-                aria-keyshortcuts="Control+< Control+>" tabIndex={0} onClick={() => imageRef.current?.focus()}>
+                aria-keyshortcuts="ArrowLeft ArrowRight Control+< Control+>" tabIndex={0} onClick={() => imageRef.current?.focus()}>
                 {ready ? <img src={ready.url} alt={`Review ${current.name}, rotated ${quarterTurns * 90} degrees`} /> : <div className="bulk-image-loading">
                   <Icon name={preparationError ? "info" : "camera"} size={32} />
                   <p>{preparationError || "Preparing photo…"}</p>
@@ -408,7 +446,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
                   disabled={saving} onClick={() => rotatePhoto(1)}>
                   <Icon name="rotate-right" size={16} />Right <kbd>{"Ctrl + >"}</kbd>
                 </button>
-                <small id="bulk-rotation-hint">{"Ctrl + < / > rotates while typing a name. On a US keyboard, use Ctrl + Shift + , / ."}</small>
+                <small id="bulk-rotation-hint">{"← / → switches pending photos. Ctrl + < / > rotates while typing a name (US keyboard: Ctrl + Shift + , / .)."}</small>
               </div>
             </section>
             <section className="bulk-assignment" aria-label="Assign photo">
@@ -416,7 +454,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
               <input ref={inputRef} id="bulk-target-name" type="text" role="combobox"
                 autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={120}
                 aria-autocomplete="list" aria-expanded={choices.length > 0} aria-controls="bulk-target-options"
-                aria-keyshortcuts="Control+< Control+>"
+                aria-keyshortcuts="ArrowLeft ArrowRight Control+< Control+>"
                 aria-activedescendant={active >= 0 && choices[active] ? `bulk-target-${active}` : undefined}
                 aria-describedby="bulk-keyboard-hint bulk-ocr-status" aria-invalid={Boolean(error)}
                 value={query} placeholder={placeholderTarget?.name || "e.g. V-3541 or Terminal B"} disabled={saving}
@@ -424,7 +462,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
                 onCompositionStart={() => { composing.current = true; }}
                 onCompositionEnd={() => { composing.current = false; }}
                 onKeyDown={handleKeys} />
-              <p id="bulk-keyboard-hint" className="bulk-keyboard-hint"><kbd>Tab</kbd> accept suggestion <span>·</span> <kbd>Enter</kbd> save & next</p>
+              <p id="bulk-keyboard-hint" className="bulk-keyboard-hint"><kbd>Tab</kbd> accept suggestion <span>·</span> <kbd>Enter</kbd> save & next <span>·</span> <kbd>←</kbd> <kbd>→</kbd> switch photos at text edges <span>·</span> <kbd>Esc</kbd> focus preview</p>
               <p id="bulk-ocr-status" className="bulk-ocr-status" role="status">{ocrMessage}</p>
               <div className="bulk-target-options" id="bulk-target-options" role="listbox" aria-label="Matching devices and terminals">
                 {choices.map((target, index) => <button key={target.key} id={`bulk-target-${index}`} type="button" role="option" tabIndex={-1}
@@ -451,7 +489,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
           <h3>All photos reviewed</h3>
           <p>{savedCount} photo{savedCount === 1 ? "" : "s"} saved to <strong>{skidName}</strong>.{skippedCount > 0 && ` ${skippedCount} skipped and not uploaded.`}</p>
           <div className="bulk-complete-actions">
-            {skippedCount > 0 && <button type="button" className="button secondary" onClick={() => setItems((previous) => previous.map((item) => item.status === "skipped" ? { ...item, status: "pending" } : item))}>
+            {skippedCount > 0 && <button type="button" className="button secondary" onClick={() => { setCursorIndex(0); setItems((previous) => previous.map((item) => item.status === "skipped" ? { ...item, status: "pending" } : item)); }}>
               Review skipped photos
             </button>}
             <button type="button" className="button primary" onClick={close}>Done</button>
