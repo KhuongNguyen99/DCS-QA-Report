@@ -3,53 +3,11 @@ import { createPortal } from "react-dom";
 import { matchDeviceLabels } from "./domain.js";
 import { createOcrSession } from "./ocr.js";
 import { normalizePhoto, validatePhotoMetadata } from "./photos.js";
-import {
-  cameraTorchState,
-  setCameraTorch,
-  stopCameraStream,
-} from "./camera-torch.js";
 import "./camera.css";
 import QualityControl from "./QualityControl.jsx";
 
 function errorMessage(error, fallback) {
   return error instanceof Error && error.message ? error.message : fallback;
-}
-
-function cameraErrorMessage(error) {
-  if (
-    error?.name === "NotAllowedError" ||
-    error?.name === "PermissionDeniedError"
-  ) {
-    return "Camera permission denied. Allow access or choose a photo.";
-  }
-  if (
-    error?.name === "NotFoundError" ||
-    error?.name === "DevicesNotFoundError"
-  ) {
-    return "No camera found. Choose a photo.";
-  }
-  return "Camera unavailable. Choose a photo.";
-}
-
-function captureVideoFrame(video) {
-  const width = video?.videoWidth;
-  const height = video?.videoHeight;
-  if (!width || !height)
-    throw new Error("The camera is not ready yet. Try again in a moment.");
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  canvas.getContext("2d").drawImage(video, 0, 0, width, height);
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) =>
-        blob
-          ? resolve(blob)
-          : reject(new Error("The camera photo could not be captured.")),
-      "image/jpeg",
-      0.92,
-    );
-  });
 }
 
 export default function CameraDialog({
@@ -67,13 +25,6 @@ export default function CameraDialog({
   onClose,
 }) {
   const [mode, setMode] = useState(target ? "photo" : "scan");
-  const [cameraError, setCameraError] = useState("");
-  const [cameraReady, setCameraReady] = useState(false);
-  const [torchSupported, setTorchSupported] = useState(false);
-  const [torchOn, setTorchOn] = useState(false);
-  const [torchBusy, setTorchBusy] = useState(false);
-  const [torchError, setTorchError] = useState("");
-  const torchBusyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [ocrProgress, setOcrProgress] = useState("");
   const [scanError, setScanError] = useState("");
@@ -83,16 +34,14 @@ export default function CameraDialog({
   const [preview, setPreview] = useState(null);
   const [savedMessage, setSavedMessage] = useState("");
   const [saving, setSaving] = useState(false);
-  const videoRef = useRef(null);
-  const streamRef = useRef(null);
   const dialogRef = useRef(null);
+  const scanCaptureRef = useRef(null);
   const scanInputRef = useRef(null);
+  const photoCaptureRef = useRef(null);
   const photoInputRef = useRef(null);
   const ocrRef = useRef(null);
   const mountedRef = useRef(true);
   const runRef = useRef(0);
-  const captureRef = useRef(0);
-  const capturePendingRef = useRef(false);
   const busyRef = useRef(false);
   const savingRef = useRef(false);
   const previewRef = useRef(null);
@@ -105,8 +54,6 @@ export default function CameraDialog({
     // Keep an existing preview available, but cancel work that could choose a
     // target or deliver evidence after this camera's editing scope is locked.
     runRef.current += 1;
-    captureRef.current += 1;
-    capturePendingRef.current = false;
     busyRef.current = false;
     ocrRef.current?.cancel();
     setBusy(false);
@@ -126,56 +73,9 @@ export default function CameraDialog({
     return () => {
       mountedRef.current = false;
       runRef.current += 1;
-      captureRef.current += 1;
       ocrRef.current?.dispose();
       ocrRef.current = null;
-      stopCameraStream(streamRef.current);
-      streamRef.current = null;
       if (previewRef.current) URL.revokeObjectURL(previewRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError("Camera unavailable. Choose a photo.");
-      return undefined;
-    }
-    navigator.mediaDevices
-      .getUserMedia({
-        audio: false,
-        video: { facingMode: { ideal: "environment" } },
-      })
-      .then(async (stream) => {
-        if (cancelled || !mountedRef.current) {
-          stopCameraStream(stream);
-          return;
-        }
-        streamRef.current = stream;
-        const video = videoRef.current;
-        if (video) {
-          video.srcObject = stream;
-          try {
-            await video.play();
-          } catch {
-            /* The user can still use the upload fallback. */
-          }
-        }
-        if (!cancelled && mountedRef.current) {
-          const torch = cameraTorchState(stream.getVideoTracks()[0]);
-          setTorchSupported(torch.supported);
-          setTorchOn(torch.enabled);
-          setCameraReady(true);
-        }
-      })
-      .catch((error) => {
-        if (!cancelled && mountedRef.current)
-          setCameraError(cameraErrorMessage(error));
-      });
-    return () => {
-      cancelled = true;
-      stopCameraStream(streamRef.current);
-      streamRef.current = null;
     };
   }, []);
 
@@ -194,36 +94,8 @@ export default function CameraDialog({
     if (!mountedRef.current || savingRef.current) return;
     mountedRef.current = false;
     runRef.current += 1;
-    captureRef.current += 1;
     ocrRef.current?.dispose();
-    stopCameraStream(streamRef.current);
-    streamRef.current = null;
     onClose();
-  }
-
-  async function toggleTorch() {
-    const stream = streamRef.current;
-    const track = stream?.getVideoTracks()[0];
-    if (!track || torchBusyRef.current) return;
-    torchBusyRef.current = true;
-    setTorchBusy(true);
-    setTorchError("");
-    try {
-      const enabled = await setCameraTorch(track, !torchOn);
-      if (mountedRef.current && streamRef.current === stream)
-        setTorchOn(enabled);
-    } catch {
-      if (mountedRef.current && streamRef.current === stream) {
-        setTorchOn(cameraTorchState(track).enabled);
-        setTorchError(
-          "The flashlight could not be changed. Try again or use another camera.",
-        );
-      }
-    } finally {
-      torchBusyRef.current = false;
-      if (mountedRef.current && streamRef.current === stream)
-        setTorchBusy(false);
-    }
   }
 
   function clearPreview() {
@@ -301,8 +173,6 @@ export default function CameraDialog({
 
   function cancelRead() {
     runRef.current += 1;
-    captureRef.current += 1;
-    capturePendingRef.current = false;
     busyRef.current = false;
     ocrRef.current?.cancel();
     setBusy(false);
@@ -310,54 +180,27 @@ export default function CameraDialog({
     setScanError("Label reading cancelled.");
   }
 
-  async function captureLabel() {
-    if (readOnlyRef.current || capturePendingRef.current || busyRef.current) return;
-    const capture = ++captureRef.current;
-    capturePendingRef.current = true;
-    setBusy(true);
-    setOcrProgress("Capturing label…");
-    setScanError("");
-    try {
-      const frame = await captureVideoFrame(videoRef.current);
-      if (mountedRef.current && !readOnlyRef.current && captureRef.current === capture)
-        await readLabel(frame);
-    } catch (error) {
-      if (mountedRef.current && captureRef.current === capture) {
-        setScanError(errorMessage(error, "The label could not be captured."));
-      }
-    } finally {
-      if (mountedRef.current && captureRef.current === capture) {
-        capturePendingRef.current = false;
-        if (!busyRef.current) {
-          setBusy(false);
-          setOcrProgress("");
-        }
-      }
-    }
+  // Keep the native capture picker tied directly to the user's gesture.
+  function captureLabel() {
+    if (!mountedRef.current || readOnlyRef.current || busyRef.current) return;
+    scanCaptureRef.current?.click();
   }
 
-  async function capturePhoto() {
-    if (readOnlyRef.current || savingRef.current) return;
-    try {
-      const frame = await captureVideoFrame(videoRef.current);
-      if (mountedRef.current && !readOnlyRef.current)
-        showPreview(frame, `${target?.key || "evidence"}.jpg`);
-    } catch (error) {
-      if (mountedRef.current)
-        setPhotoError(errorMessage(error, "The photo could not be captured."));
-    }
+  function capturePhoto() {
+    if (!mountedRef.current || readOnlyRef.current || savingRef.current) return;
+    photoCaptureRef.current?.click();
   }
 
   async function onScanFile(event) {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (file) await readLabel(file);
+    if (file && mode === "scan") await readLabel(file);
   }
 
   function onPhotoFile(event) {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || readOnlyRef.current) return;
+    if (!file || mode !== "photo" || !mountedRef.current || readOnlyRef.current || savingRef.current) return;
     try {
       showPreview(file, file.name);
     } catch (error) {
@@ -461,41 +304,11 @@ export default function CameraDialog({
               />
             </section>
           )}
-          <div className="camera-viewfinder">
-            <video
-              ref={videoRef}
-              autoPlay
-              playsInline
-              muted
-              aria-label="Live camera preview"
-            />
-            {!cameraReady && (
-              <p className="camera-empty">
-                {cameraError || "Starting camera…"}
-              </p>
-            )}
-          </div>
-          <div className="camera-actions camera-torch">
-            <button
-              type="button"
-              aria-pressed={torchOn}
-              className={torchOn ? "is-on" : ""}
-              disabled={!cameraReady || !torchSupported || torchBusy || saving}
-              onClick={toggleTorch}
-            >
-              {torchBusy
-                ? "Changing flashlight…"
-                : `Flashlight ${torchOn ? "on" : "off"}`}
-            </button>
-            {cameraReady && !torchSupported && (
-              <small>Flashlight unavailable.</small>
-            )}
-          </div>
-          {torchError && (
-            <p className="camera-error" role="alert">
-              {torchError}
-            </p>
-          )}
+          <p className="camera-hint">
+            {mode === "scan"
+              ? "Photograph the label using your device camera, or choose an existing image."
+              : "Take a photo using your device camera, then review and save it here."}
+          </p>
 
           {mode === "scan" ? (
             <div className="camera-task">
@@ -504,9 +317,9 @@ export default function CameraDialog({
                   type="button"
                   className="camera-primary"
                   onClick={captureLabel}
-                  disabled={!cameraReady || busy || readOnly}
+                  disabled={busy || readOnly}
                 >
-                  Read label
+                  Photograph label
                 </button>
                 <button
                   type="button"
@@ -525,12 +338,22 @@ export default function CameraDialog({
                   </button>
                 )}
                 <input
+                  ref={scanCaptureRef}
+                  className="camera-hidden-input"
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={onScanFile}
+                  disabled={busy || readOnly}
+                  aria-label="Capture label with device camera"
+                />
+                <input
                   ref={scanInputRef}
                   className="camera-hidden-input"
                   type="file"
                   accept="image/*"
                   onChange={onScanFile}
-                  disabled={readOnly}
+                  disabled={busy || readOnly}
                   aria-label="Choose label photo"
                 />
               </div>
@@ -575,7 +398,7 @@ export default function CameraDialog({
                   type="button"
                   className="camera-primary"
                   onClick={capturePhoto}
-                  disabled={!cameraReady || saving || readOnly}
+                  disabled={saving || readOnly}
                 >
                   Take photo
                 </button>
@@ -587,12 +410,22 @@ export default function CameraDialog({
                   Choose photo
                 </button>
                 <input
+                  ref={photoCaptureRef}
+                  className="camera-hidden-input"
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={onPhotoFile}
+                  disabled={saving || readOnly}
+                  aria-label="Capture evidence with device camera"
+                />
+                <input
                   ref={photoInputRef}
                   className="camera-hidden-input"
                   type="file"
                   accept="image/*"
                   onChange={onPhotoFile}
-                  disabled={readOnly}
+                  disabled={saving || readOnly}
                   aria-label="Choose evidence photo"
                 />
               </div>
@@ -610,10 +443,13 @@ export default function CameraDialog({
                     </button>
                     <button
                       type="button"
-                      onClick={clearPreview}
+                      onClick={capturePhoto}
                       disabled={saving || readOnly}
                     >
                       Retake
+                    </button>
+                    <button type="button" onClick={clearPreview} disabled={saving || readOnly}>
+                      Discard preview
                     </button>
                   </div>
                 </div>
