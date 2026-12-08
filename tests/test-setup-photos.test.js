@@ -424,3 +424,60 @@ test('a late photo order save cannot reorder another revision', async t => {
   assert.equal(h.window.calls[0].revision, 4);
   assert.equal(h.window.dirty.at(-1), false);
 });
+
+for (const kind of ["inspection", "setup"]) {
+  test(kind + " touch reorder arrows move one position, save immediately and honor queue boundaries", async t => {
+    const original = run([photo("a", "First caption"), photo("b", "Second caption"), photo("c")]);
+    const h = await setup(t, { kind, run: original });
+    const up = name => h.button("Move " + name + ".jpg up");
+    const down = name => h.button("Move " + name + ".jpg down");
+    assert.equal(up("a").disabled, true);
+    assert.equal(down("c").disabled, true);
+    await h.click(up("a"));
+    await h.click(down("c"));
+    assert.equal(h.window.calls.length, 0);
+    await h.click(up("b"));
+    assert.deepEqual(displayedNames(h), ["b.jpg", "a.jpg", "c.jpg"]);
+    assert.equal(h.window.calls.length, 1);
+    assert.deepEqual(Array.from(h.window.calls[0].orderedIds), ["b", "a", "c"]);
+    assert.deepEqual(Array.from(h.window.calls[0].expectedIds), ["a", "b", "c"]);
+    assert.equal(h.window.calls[0].revision, 4);
+    assert.ok([...h.document.querySelectorAll(".test-setup-reorder-buttons button")].every(button => button.disabled));
+    await h.click(down("b"));
+    assert.equal(h.window.calls.length, 1, "no concurrent order writes");
+    await h.settle(0);
+    assert.deepEqual(displayedNames(h), ["b.jpg", "a.jpg", "c.jpg"]);
+    assert.equal(up("b").disabled, true);
+    await h.click(down("b"));
+    assert.deepEqual(displayedNames(h), ["a.jpg", "b.jpg", "c.jpg"]);
+    assert.equal(h.window.calls.length, 2);
+    await h.settle(1, "Photo order changed on another device");
+    assert.deepEqual(displayedNames(h), ["b.jpg", "a.jpg", "c.jpg"]);
+    assert.match(h.text(), /Photo order changed on another device/);
+    await h.click(down("b"));
+    await h.settle(2);
+    assert.deepEqual(displayedNames(h), ["a.jpg", "b.jpg", "c.jpg"]);
+    assert.match(h.text(), /First caption/);
+    assert.match(h.text(), /Second caption/);
+    assert.deepEqual(original.setupPhotos.map(p => p.id), ["a", "b", "c"]);
+    assert.equal(h.query("dialog"), null, "reordering does not enlarge the image");
+    await h.configure({ readOnly: true });
+    assert.equal(h.query(".test-setup-reorder-buttons"), null, "approved revisions cannot reorder");
+  });
+}
+
+test("touch reorder arrows are locked during caption edits and pending changes, and hidden for one photo", async t => {
+  const h = await setup(t, { run: run([photo("a"), photo("b")]) });
+  const arrows = () => [...h.document.querySelectorAll(".test-setup-reorder-buttons button")];
+  await h.click(h.button("Add caption"));
+  assert.equal(arrows().length, 4);
+  assert.ok(arrows().every(button => button.disabled));
+  await h.click(h.button("Cancel caption edit"));
+  await h.configure({ pending: true });
+  assert.ok(arrows().every(button => button.disabled));
+  await h.configure({ pending: false });
+  assert.equal(h.button("Move a.jpg down").disabled, false);
+  await h.configure({ run: run([photo("a")]) });
+  assert.equal(arrows().length, 0);
+  assert.equal(h.window.calls.length, 0);
+});
