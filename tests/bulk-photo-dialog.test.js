@@ -549,3 +549,84 @@ test("remote closeout blocks bulk saves while retaining the local queue for revi
   assert.equal(h.query("dialog"), null);
   assert.equal(h.window.objectUrls.size, 0);
 });
+
+test("left/right review pending photos without uploading, preserve each draft and rotate independently", async (t) => {
+  const h = await setup(t);
+  h.window.keepCancelledOcr.add("first.png");
+  await h.files(["first.png", "second.png", "third.png"]);
+  await h.fill("V-3541");
+  h.input().setSelectionRange(2, 2);
+  assert.equal((await h.key("ArrowRight")).defaultPrevented, false, "text caret can move");
+  assert.match(h.text(), /Photo 1 of 3/);
+  h.input().setSelectionRange(0, 2);
+  assert.equal((await h.key("ArrowRight")).defaultPrevented, false, "selection can collapse normally");
+  h.input().setSelectionRange(0, 0);
+  assert.equal((await h.key("ArrowLeft")).defaultPrevented, true);
+  assert.match(h.text(), /Photo 1 of 3/, "no wrap at first photo");
+  await h.key(">", { ctrlKey: true });
+  const oldRead = h.window.ocrCalls.length - 1;
+  h.input().setSelectionRange(h.input().value.length, h.input().value.length);
+  await h.key("ArrowRight");
+  assert.match(h.text(), /Photo 2 of 3/);
+  assert.equal(h.input().value, "");
+  assert.equal(h.window.ocrCalls.at(-1).quarterTurns, 0);
+  await h.read("Terminal B");
+  await h.read("V-3541", oldRead);
+  assert.equal(h.input().placeholder, "Terminal B", "late OCR belongs to the old photo");
+  await h.fill("Terminal B");
+  await h.key("Escape");
+  await h.keyAt(h.preview(), "ArrowLeft");
+  assert.match(h.text(), /Photo 1 of 3/);
+  assert.equal(h.document.activeElement, h.preview());
+  assert.equal(h.input().value, "V-3541");
+  assert.equal(h.window.ocrCalls.at(-1).quarterTurns, 1);
+  assert.equal((await h.keyAt(h.preview(), "ArrowRight", { shiftKey: true })).defaultPrevented, false);
+  await h.keyAt(h.preview(), "ArrowRight");
+  assert.equal(h.input().value, "Terminal B");
+  await h.keyAt(h.preview(), "ArrowRight");
+  await h.keyAt(h.preview(), "ArrowRight");
+  assert.match(h.text(), /Photo 3 of 3/, "no wrap at last photo");
+  assert.equal(h.window.saves.length, 0);
+  assert.match(h.text(), /0 saved · 3 remaining/);
+  await h.keyAt(h.preview(), "ArrowLeft");
+  await h.keyAt(h.preview(), "Tab");
+  await h.key("Enter");
+  assert.equal(h.window.saves[0].name, "second.jpg");
+  assert.equal(h.window.saves[0].key, "terminal:B");
+  await h.keyAt(h.preview(), "ArrowLeft");
+  assert.match(h.text(), /Photo 2 of 3/, "cannot navigate during an upload");
+  await h.settleSave();
+  assert.match(h.text(), /Photo 3 of 3/, "saving advances forward");
+  await h.key("ArrowLeft");
+  assert.match(h.text(), /Photo 1 of 3/, "already saved photo is excluded");
+  assert.equal(h.input().value, "V-3541");
+  await h.key("Enter");
+  assert.equal(h.window.saves[1].name, "first.jpg");
+  assert.deepEqual([h.window.saves[1].width, h.window.saves[1].height], [800, 1200]);
+  await h.settleSave();
+  assert.match(h.text(), /Photo 3 of 3/);
+});
+
+test("navigation invalidates a prepared image before a rapid Enter can save it", async (t) => {
+  const h = await setup(t);
+  await h.files(["first.png", "second.png"]);
+  await h.fill("V-3541");
+  h.input().setSelectionRange(h.input().value.length, h.input().value.length);
+  h.window.deferDecode = true;
+  await h.window.act(async () => {
+    for (const key of ["ArrowRight", "Enter"]) {
+      h.input().dispatchEvent(new h.window.KeyboardEvent("keydown", {
+        key, bubbles: true, cancelable: true,
+      }));
+    }
+  });
+  assert.equal(h.window.saves.length, 0);
+  assert.match(h.text(), /Photo 2 of 2/);
+  await h.finishDecode();
+  await h.fill("Terminal B");
+  await h.key("Enter");
+  assert.equal(h.window.saves[0].name, "second.jpg");
+  await h.settleSave();
+  assert.match(h.text(), /Photo 1 of 2/, "return to earlier pending photos after reaching the end");
+  assert.equal(h.input().value, "V-3541");
+});
