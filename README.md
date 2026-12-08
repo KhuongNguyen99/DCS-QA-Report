@@ -63,7 +63,7 @@ A saved test run supports up to 30 setup photos, with captions of up to 1,000 ch
 
 The bulk review queue works like Conduit layout's photo review, with a manually entered caption for each test image. Only **Save & next** uploads the current image. Captions stay with their images when rotating, skipping, reviewing skipped photos, or retrying a failed save. A failed image can be skipped so the rest of the batch can continue. The queue stays attached to its opening skid, test run, and revision; closing with unsaved or skipped photos requires an explicit discard. The same saved captions and photo order appear in the test PDF after approval.
 
-Drag a photo onto another photo. The app saves each move immediately and uses the saved order in the PDF. This works in test setup and in the inspection galleries for devices, terminals, and equipment. To change the order after a report is approved, start a new revision.
+Drag a photo onto another photo on desktop. On mobile and touch screens, tap the small **Up / Down** arrows beside the photo position to move it one place earlier or later. The app saves each move immediately and uses the saved order in the PDF. This works in test setup and in the inspection galleries for devices, terminals, and equipment. To change the order after a report is approved, start a new revision.
 
 Approved snapshots retain the exact setup-photo references and captions. Archived images remain available even if a later draft removes a photo or its entire test run. Reports created before this feature continue to export without an empty Setup section.
 
