@@ -149,7 +149,7 @@ export async function transcribeVoice({
     throw new Error("Record a comment between 5 and 90 seconds long.");
   const session = await backend?.getSession();
   if (!session?.access_token)
-    throw new Error("Reconnect before transcribing your comment.");
+    throw new Error("Sign in before transcribing your comment.");
   if (!backend.walkdownId)
     throw new Error(
       "Choose a named skid report before transcribing your comment.",
@@ -193,7 +193,7 @@ export async function transcribeVoice({
         response.status === 404 || response.status === 503
           ? "Voice comments are not configured yet. You can type your comment."
           : response.status === 401
-            ? "Your session expired. Reconnect before transcribing."
+            ? "Your session expired. Sign in again before transcribing."
             : "The recording could not be transcribed. Retry or type your comment.";
       throw new Error(typeof data.error === "string" ? data.error : fallback);
     }

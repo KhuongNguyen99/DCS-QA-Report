@@ -21,6 +21,16 @@ function fail(error, action) {
     });
 }
 
+function validateEmail(value) {
+  const email = String(value || "")
+    .trim()
+    .toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    throw new Error("Enter a valid inspector email address.");
+  }
+  return email;
+}
+
 function validateRecordKey(value) {
   if (
     typeof value !== "string" ||
@@ -228,7 +238,7 @@ export function createBackend(
     auth: {
       persistSession: true,
       autoRefreshToken: true,
-      detectSessionInUrl: false,
+      detectSessionInUrl: true,
     },
   });
   const signedUrls = new Map();
@@ -241,7 +251,7 @@ export function createBackend(
 
   async function getSession() {
     const { data, error } = await client.auth.getSession();
-    fail(error, "Could not read the workspace session");
+    fail(error, "Could not read your sign-in session");
     return data.session;
   }
 
@@ -282,23 +292,51 @@ export function createBackend(
     };
   }
 
-  // Share one request across simultaneous startup and retry calls.
-  let connecting;
-  async function openSession() {
-    const existing = await getSession();
-    if (existing?.user) return existing;
-    const { data, error } = await client.auth.signInAnonymously();
-    fail(error, "Could not connect to the public workspace");
-    if (!data?.session?.user) throw new Error("Guest session unavailable.");
-    return data.session;
-  }
-
   const workspace = {
-    connect() {
-      connecting ??= openSession().finally(() => { connecting = null; });
-      return connecting;
+    async requestCode(email) {
+      const { error } = await client.auth.signInWithOtp({
+        email: validateEmail(email),
+        options: {
+          shouldCreateUser: true,
+          ...(globalThis.location?.origin
+            ? {
+                emailRedirectTo:
+                  globalThis.location.origin + globalThis.location.pathname,
+              }
+            : {}),
+        },
+      });
+      fail(error, "Could not send the sign-in code");
     },
+
+    async verifyCode(email, token) {
+      const code = String(token || "").trim();
+      if (!/^\d{6,10}$/.test(code))
+        throw new Error("Enter the numeric code from your sign-in email.");
+      const { data, error } = await client.auth.verifyOtp({
+        email: validateEmail(email),
+        token: code,
+        type: "email",
+      });
+      fail(error, "Could not verify the sign-in code");
+      // Auth registration does not grant access: the database allowlist is authoritative.
+      try {
+        await listWalkdowns();
+      } catch (accessError) {
+        await client.auth.signOut({ scope: "local" });
+        throw accessError;
+      }
+      return data.session;
+    },
+
     getSession,
+
+    async signOut() {
+      signedUrls.clear();
+      const { error } = await client.auth.signOut({ scope: "local" });
+      fail(error, "Could not sign out");
+    },
+
     listWalkdowns,
     async createWalkdown(name) {
       return requestRpc(
@@ -363,7 +401,7 @@ export function createBackend(
       validateRevision(expectedRevision);
       const session = await getSession();
       if (!session?.user?.id)
-        throw new Error("Reconnect before adding evidence.");
+        throw new Error("Sign in before adding evidence.");
       const id = crypto.randomUUID();
       const path = `${session.user.id}/${id}.${PHOTO_TYPES[blob.type]}`;
       const storage = client.storage.from(BUCKET);

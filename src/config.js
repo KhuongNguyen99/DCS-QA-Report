@@ -13,8 +13,8 @@ export function readConfig() {
     /* Browser storage may be unavailable; use the project defaults. */
   }
   return {
-    url: import.meta.env?.VITE_SUPABASE_URL || defaults.url,
-    key: import.meta.env?.VITE_SUPABASE_ANON_KEY || defaults.key,
+    url: import.meta.env.VITE_SUPABASE_URL || defaults.url,
+    key: import.meta.env.VITE_SUPABASE_ANON_KEY || defaults.key,
   };
 }
 export function saveConfig(config) {

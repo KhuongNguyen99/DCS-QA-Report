@@ -124,16 +124,3 @@ await query(`
   set revision_number_base = 243
   where lower(skid_name) = 'skid 1' and revision = 243 and revision_number_base = 1;
 `);
-
-// Check public settings without giving CI permission to change Auth providers.
-const { readConfig } = await import("../src/config.js");
-const { url, key } = readConfig();
-const settings = await fetch(new URL("/auth/v1/settings", url), {
-  headers: { apikey: key },
-  signal: AbortSignal.timeout(30_000),
-});
-if (!settings.ok) throw new Error(`Cannot check guest access (HTTP ${settings.status}).`);
-const auth = await settings.json();
-if (!auth.external?.anonymous_users || auth.disable_signup) {
-  throw new Error("Enable anonymous sign-ins and new user signup in Supabase Auth, then retry deployment.");
-}

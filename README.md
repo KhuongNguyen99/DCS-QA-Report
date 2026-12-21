@@ -1,10 +1,10 @@
 # Jeevy DCS Field QC
 
-Shared field inspection for **450k Skid x7 - DCS**. The app is a mobile-friendly static website on GitHub Pages with a public shared Supabase workspace and the revision-3 device schedule.
+Shared field inspection for **450k Skid x7 - DCS**. The app is a mobile-friendly static website on GitHub Pages with a private Supabase workspace and the revision-3 device schedule.
 
 ## Inspection workflow
 
-1. Open the app. Anyone with the link can view existing reports and photos, edit drafts and approve revisions. The browser connects automatically.
+1. Sign in with an approved inspector email. Open the email's sign-in link, or enter its code if one is included.
 2. Create a **New skid report** and enter its skid name, or select an existing report. Each skid has separate photos, comments, quality, completion, and revision. Existing pre-skid data is preserved as **Unassigned skid** and must be named before continuing.
 3. In the opened report, enter **Checked by** and select **Save checked by**. This is a separate required step after creation; the new-report dialog asks only for the skid name. Photos, comments, quality/completion changes, and test-run entry remain unavailable until the checker is saved.
 4. Tap A–H or **Control Box**, **Solenoid Box**, or **Transducer Panel** on the conduit layout, or use **QC overview** for all 39 inspection items: 28 field devices, 8 terminals, and 3 equipment items. Equipment also has its own cards below the map and an **Equipment only** overview filter.
@@ -14,7 +14,7 @@ Shared field inspection for **450k Skid x7 - DCS**. The app is a mobile-friendly
 8. Review evidence and mark QC complete. A terminal turns green after its own evidence and all its devices are complete. On its terminal page, **Mark complete** below **Inspect terminal** saves terminal QC directly once those prerequisites are met.
 9. Open **Report**, review the saved inspection, then select **Approve & close**. This locks that revision and enables its PDF export. Use **New revision** to continue editing a draft based on the closed revision. Earlier approved revisions remain available for download.
 
-**Documented** in the overview means at least one saved photo. It is separate from quality and completed QC review. Comments are optional. In an open draft, a comment’s author or the administrator can select **Remove**, then confirm **Remove comment**. Closed revisions preserve their approved comments. Unposted comment drafts stay with their skid when switching reports and survive camera navigation until posted, or the page is reloaded.
+**Documented** in the overview means at least one saved photo. It is separate from quality and completed QC review. Comments are optional. In an open draft, a comment’s author or the administrator can select **Remove**, then confirm **Remove comment**. Closed revisions preserve their approved comments. Unposted comment drafts stay with their skid when switching reports and survive camera navigation until posted, the page is reloaded, or the inspector signs out.
 
 Each equipment inspection has its own photos, typed/voice comments, quality, and completion for the selected skid. Completing equipment requires its own saved photo and does not complete any field device or terminal. Overall progress and **Complete inspection** include all 39 items. Equipment appears in PDF coverage and gets the same compact evidence pages as devices and terminals.
 
@@ -24,7 +24,7 @@ Use **General walkdown comments** on the layout or report screen for notes about
 
 Each skid has an editable **Draft** or a locked **Closed** revision. New reports begin at revision 1. Existing reports keep their current number when upgraded and remain drafts until an inspector explicitly approves them. Saving photos, comments, quality, completion, test runs, or a skid name does not advance the revision.
 
-**Checked by** is a manually entered name, required for each draft revision. It can be corrected on the **Report** screen before approval. The database enforces the requirement for evidence writes and approval, records which current user saved the name and when, and rejects conflicting name changes. **Signed off by** is filled automatically from the inspector who approves and closes the revision, including their job title when available. Both fields appear on the QC and Test Result PDF covers. Existing approved reports keep their original snapshots; if no checker was recorded, their cover says **Not recorded**. Existing draft evidence and pending local test changes are retained while the checker requirement is completed.
+**Checked by** is a manually entered name, required for each draft revision. It can be corrected on the **Report** screen before approval. The database enforces the requirement for evidence writes and approval, records which signed-in inspector saved the name and when, and rejects conflicting name changes. **Signed off by** is filled automatically from the inspector who approves and closes the revision, including their job title when available. Both fields appear on the QC and Test Result PDF covers. Existing approved reports keep their original snapshots; if no checker was recorded, their cover says **Not recorded**. Existing draft evidence and pending local test changes are retained while the checker requirement is completed.
 
 1. Finish uploads and save any comments you want included. Review the current shared report.
 2. Select **Approve & close**. The server saves an immutable snapshot of the skid name, checker, inspection catalog, evidence, comments, quality, completion, and imported test runs, together with the approving inspector and approval time. Test runs include software details, recorded results, selected parameters, source identifiers, import notes, and graph observations. The report becomes read-only. Approval is an explicit report-level decision; unfinished inspection items remain visible in the report. Save or discard local test-import changes before approving.
@@ -35,7 +35,7 @@ The QC PDF matches the landscape wiring document's cover, header, and footer, wi
 
 Each documented device, terminal, or equipment item starts on its own page with its name, photos, a large Passed/Failed stamp, and bold red comments. Up to six photos with brief comments fit on one page when space permits; longer records continue without cropping or omitting evidence. The overview lists all 39 names and ratings, including unfinished items.
 
-Photos, comments, quality, and completion are shared across connected devices. OCR runs locally using the bundled Tesseract English model. Failed saves show an error and retain the capture for retry; a network connection is required to save shared evidence.
+Photos, comments, quality, and completion are shared across signed-in devices. OCR runs locally using the bundled Tesseract English model. Failed saves show an error and retain the capture for retry; a network connection is required to save shared evidence.
 
 ## PRONETA I/O test reports
 
@@ -45,7 +45,7 @@ Open **Test reports** after choosing a named skid and saving **Checked by** for 
 2. Choose all exports from the same run in one file selection, including every RIO station. Files are identified from their contents. Result headers establish station identity, while parameter hardware serial numbers and filename stems connect associated files. For renamed log files that cannot be matched, enter the recorded station name beside the file and select **Read files again**.
 3. Review the device list. Matching uses station, module slot, physical channel, and symbolic name. Explicit feedback/position/open/close suffixes group supported device tags while preserving distinct `-Y` and `#1/#2` identities. Unassigned channels and unmatched events remain available for review rather than disappearing from the report.
 4. Expand **Set parameters** and **Shared module parameters**. The importer reads active configuration records and their selected `Value` fields. It does not substitute `DefaultValue` or duplicate nested submodule copies. Where the export provides an encoded selection without a label dictionary, the exact code is shown and marked as encoded; range or mode descriptions are not guessed.
-5. Select **Save test run**. The importing inspector or an administrator can edit or remove it while the skid revision is a draft. Save failures preserve the preview and metadata for retry. Navigation between Test reports and Report retains the local import; save or discard it before switching skids, or changing the connection.
+5. Select **Save test run**. The importing inspector or an administrator can edit or remove it while the skid revision is a draft. Save failures preserve the preview and metadata for retry. Navigation between Test reports and Report retains the local import; save or discard it before switching skids, signing out, or changing the connection.
 6. In the saved run's **Setup** section, select **Bulk upload photos** to choose or drop several images of the wiring, instruments, air supply, and other test equipment. Review each image, enter an optional caption, and select **Save & next**. The image and caption are saved together to the selected run. Use **Left / Right arrow** to browse pending photos without saving or skipping; captions and rotations stay with their photos. The arrows navigate at the corresponding text edge in the caption, and **Esc** focuses the preview for navigation. Rotate or enlarge an image, skip it, or return to skipped photos before closing the queue. **Add setup photos** remains available for quick uploads; captions can also be added or edited afterward.
 7. Open **Report**, review the saved content, and **Approve & close**. The same revision locks QC evidence, test runs, setup photos, and captions. **Export test PDF** is then available for the selected run. Its Setup section places the photos and captions before device results, with uncropped images and the skid/revision footer. The closed-revision history also exports all test runs from any approved revision. **New revision** carries the current runs and setup photos into an editable draft; later edits and removals preserve earlier approved reports.
 
@@ -53,13 +53,13 @@ Open **Test reports** after choosing a named skid and saving **Checked by** for 
 
 Add an **Overall test run comment** for the selected run, and one **Device comment** beneath each device's graphs. Each field supports up to 4,000 Unicode characters and multiple lines. Typing starts a pending edit; select **Save test run** to apply the comments or **Discard changes** to restore the saved text. The importing inspector or an administrator can edit comments while the revision is a draft. Save failures retain them for retry, and source-file rereads preserve comments for matching device identifiers. Comments remain separate from imported tester comments, wiring results, and measurements.
 
-Pending comments are cached in this browser for the current user, backend project, skid, revision, and test run. Refreshing or reopening the browser restores them as unsaved edits. **Save test run** applies them to the shared report; **Discard changes** clears the local draft. Failed saves keep the cache. If the saved run or revision has changed, the recovered text stays available for review and copying without overwriting newer evidence. Comments on a new or replaced import can also be recovered; reselect the original source files to restore its evidence before saving. The app reports when browser storage is blocked or full.
+Pending comments are cached in this browser for the signed-in inspector, backend project, skid, revision, and test run. Refreshing or reopening the browser restores them as unsaved edits. **Save test run** applies them to the shared report; **Discard changes** clears the local draft. Failed saves keep the cache. If the saved run or revision has changed, the recovered text stays available for review and copying without overwriting newer evidence. Comments on a new or replaced import can also be recovered; reselect the original source files to restore its evidence before saving. The app reports when browser storage is blocked or full.
 
 The overall comment belongs only to its test run. Approved snapshots lock both run and device comments, and the test PDF includes them with their respective run summary or device. A new revision allows later changes without altering earlier approved reports.
 
 ### Setup photos
 
-A saved test run supports up to 30 setup photos, with captions of up to 1,000 characters. JPEG, PNG, WebP, and browser-decodable HEIC/HEIF files up to 20 MB each use the same image normalization and private storage as inspection photos. Image bytes are stored separately from the normalized CSV/parameter payload. The importing inspector or an administrator can add photos, change captions, or remove photos from a draft. Finish uploads and save or cancel caption edits before approving or switching skids. If a batch stops on an error, successful uploads remain saved.
+A saved test run supports up to 30 setup photos, with captions of up to 1,000 characters. JPEG, PNG, WebP, and browser-decodable HEIC/HEIF files up to 20 MB each use the same image normalization and private storage as inspection photos. Image bytes are stored separately from the normalized CSV/parameter payload. The importing inspector or an administrator can add photos, change captions, or remove photos from a draft. Finish uploads and save or cancel caption edits before approving, switching skids, or signing out. If a batch stops on an error, successful uploads remain saved.
 
 The bulk review queue works like Conduit layout's photo review, with a manually entered caption for each test image. Only **Save & next** uploads the current image. Captions stay with their images when rotating, skipping, reviewing skipped photos, or retrying a failed save. A failed image can be skipped so the rest of the batch can continue. The queue stays attached to its opening skid, test run, and revision; closing with unsaved or skipped photos requires an explicit discard. The same saved captions and photo order appear in the test PDF after approval.
 
@@ -115,7 +115,7 @@ The run retains the **earliest through latest valid timestamp across every selec
 
 Import notes record source limitations and recovery actions. Unquoted commas in log module names are reassembled without dropping the full name or event description. Matching change text at the same channel and timestamp is described as a repeated change, since timestamp precision can conceal separate events; every observation is retained. Earlier saved notes that called these “duplicate I/O events” keep their original text and receive a clarification in the preview and PDF. This does not alter approved revision data. Missing timezone offsets and parameter enum-label dictionaries remain documented source limitations.
 
-Parsing happens in the browser. Saving stores normalized report data in the shared Supabase workspace, together with filenames, byte counts, SHA-256 hashes, and original result/event provenance. Original CSV and parameter files are not uploaded to public GitHub or retained as separate server files. Keep the source exports if you need the original files later. Approved snapshots freeze the normalized data, so future parser changes do not reinterpret earlier reports.
+Parsing happens in the browser. Saving stores normalized report data privately in Supabase, together with filenames, byte counts, SHA-256 hashes, and original result/event provenance. Original CSV and parameter files are not uploaded to public GitHub or retained as separate server files. Keep the source exports if you need the original files later. Approved snapshots freeze the normalized data, so future parser changes do not reinterpret earlier reports.
 
 Each import accepts up to 20 files, 10 MiB per file, 30 MiB in total, and 10,000 event rows. A normalized run is limited to 4 MiB, with up to 20 active runs per skid. An import belongs to its opening revision; a remote closeout or revision change retains the local preview but blocks saving it into a different revision. Conflicting saved edits require reopening the current run. Source parsing and PDF generation are covered by synthetic tests; private field exports are not committed as fixtures.
 
@@ -143,7 +143,7 @@ The [voice setup guide](docs/VOICE-SETUP.md) describes the GitHub environment se
 
 ## Project setup
 
-The current public browser configuration points to `ybeinufetluekswsulvj.supabase.co`. Only the project's publishable key is included in the source. Private tables, storage policies, guest session checks, and checked database functions control access.
+The current public browser configuration points to `ybeinufetluekswsulvj.supabase.co`. Only the project's publishable key is included in the source. Private tables, storage policies, membership checks, and checked database functions control access.
 
 - [Supabase setup and inspector access](supabase/SETUP.md)
 - [Database schema](supabase/schema.sql)
@@ -152,7 +152,7 @@ The current public browser configuration points to `ybeinufetluekswsulvj.supabas
 - [Read-only deployment verification](supabase/VERIFY.sql)
 - [Voice attempt limits](supabase/voice-rate-limit.sql)
 
-Enable anonymous sessions in Supabase Auth before deployment. Each new browser gets a guest ID. Clearing site data or switching browsers loses access to that identity and its owner-only actions. Guest sign-offs identify a browser session, not a verified person. Existing inspector sessions and historical approvals are preserved.
+The initial administrator is `khuong@jeevyfabrication.com`. Add each inspector to `qa_inspectors` as described in the setup guide. Supabase's default email service has recipient restrictions; configure custom SMTP for a team rollout. The app supports the default sign-in link as well as numeric codes, so custom OTP templates are optional.
 
 The website deployment runs the tests and build, applies the repeatable QC revision and test-report migrations with the existing deployment environment, and verifies database protections before publishing the updated app. The migrations never approve an inspection automatically and preserve existing closed snapshots.
 
