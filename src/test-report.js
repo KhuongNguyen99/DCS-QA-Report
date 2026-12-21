@@ -2,7 +2,7 @@ import { jsPDF } from "jspdf";
 import { revisionNumber } from "./domain.js";
 import { normalizePronetaStatus } from "./proneta-parser.js";
 import { approvedReportDate, drawCover, drawReportFooter, fitImageInBox, loadReportLogo, printableText, reportSignatories } from "./report.js";
-import { buildTestChart, formatSourceTime, isTestTimeRange, isDigitalOutputChannel } from "./test-chart.js";
+import { buildTestChart, formatSourceTime, isTestTimeRange, isDigitalOutputChannel, isEventExcluded } from "./test-chart.js";
 import { isGraphOrder, orderDeviceGraphs } from "./test-graph-order.js";
 import { assertGraphTools, getDeviceDisplayName, runGraphEntries, resolveGraphMeasurement } from "./test-graph-tools.js";
 import { buildAnnotatedTestChart, deviceCalculationTimeRange, formatGraphMeasurementResult } from "./test-graph-annotations.js";
@@ -592,7 +592,7 @@ function channelDetails(writer, channel, run, { heading = true, deferCharts = fa
 }
 
 function seriesAudit(writer, series, run, name = series.name || "Recorded values") {
-  const invalid = series.points.filter((point) => point.excluded !== true && (point.valid === false || !Number.isFinite(point.value) || !Number.isFinite(point.timeMs)
+  const invalid = series.points.filter((point, index) => !isEventExcluded(series, index) && (point.valid === false || !Number.isFinite(point.value) || !Number.isFinite(point.timeMs)
     || (series.kind === "digital" && point.value !== 0 && point.value !== 1)
     || (point.previousRawValue !== undefined && point.previousRawValue !== "" && point.previousValue === null)));
   if (invalid.length) {

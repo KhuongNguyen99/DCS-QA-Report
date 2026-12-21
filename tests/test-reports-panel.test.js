@@ -750,7 +750,8 @@ test("a device shows separate mixed-unit graphs with individual scales and one s
   assert.deepEqual(Array.from(h.document.querySelectorAll('.test-chart figcaption span'), label => label.textContent), ["mA", "State"]);
   assert.deepEqual(Array.from(plots[0].querySelectorAll("text"), label => label.textContent).slice(0, 5), ["0", "6.25", "12.5", "18.75", "25"]);
   assert.deepEqual(Array.from(plots[1].querySelectorAll("text"), label => label.textContent).slice(0, 2), ["0", "1"]);
-  expectSharedAxis(h, startMs, startMs + 392_000);
+  assert.equal(plots[0].querySelectorAll(".test-observation").length, 0);
+  expectSharedAxis(h, startMs + 391_000, startMs + 392_000);
   assert.match(plots[0].closest("figure").querySelector("p").textContent, /same automatic time axis/);
   assert.doesNotMatch(plots[0].closest("figure").querySelector("p").textContent, /recorded change values shown/);
   const comments = h.document.querySelectorAll('.test-device-content .test-comment');
@@ -1966,7 +1967,7 @@ test("one manual device range aligns every graph without changing comments or cr
   run.devices.push(second);
   const [current, feedback] = run.devices[0].channels.map(channel => channel.series[0]);
   Object.assign(current, { name: "V-3511-POS", kind: "analog", unit: "mA",
-    points: [0, 40_000].map((offset, index) => ({ ...current.points[0], timeMs: startMs + offset, value: index ? 20 : 4 })) });
+    points: [0, 40_000].map((offset, index) => ({ ...current.points[0], timeMs: startMs + offset, previousValue: index ? 4 : 8, previousUnit: "mA", value: index ? 20 : 4 })) });
   feedback.points = [20_000, 40_000, 80_000].map((offset, index) => ({ ...feedback.points[0], timeMs: startMs + offset, value: index % 2 }));
   const before = structuredClone(run);
   const h = await setup(t, { runs: [run] });
@@ -2142,4 +2143,19 @@ test("invalid or blocked time-range storage leaves graphs usable and source evid
   assert.equal(blocked.window.calls.length, 0);
   await blocked.click(blocked.button('Reset to auto'));
   assert.equal(blocked.query('svg[data-time-start]').dataset.timeStart, String(startMs));
+});
+
+test("a positioner's first change from zero is listed under Removed events and can be restored", async t => {
+  const run = eventRun();
+  const series = run.devices[0].channels[0].series[1];
+  series.name = "V-3511-POS";
+  Object.assign(series.points[0], { previousValue: 0, previousUnit: "mA", previousValid: true, previousRawValue: "0 mA" });
+  const h = await setup(t, { runs: [run] });
+  const count = () => firstGraph(h).querySelectorAll(".test-observation").length;
+  assert.equal(count(), 2);
+  await h.click(h.button("Restore event from V-3511-POS, source row 2"));
+  assert.equal(count(), 3);
+  await h.click(h.button("Save test run"));
+  assert.equal(h.window.calls[0].payload.devices[0].channels[0].series[1].points[0].excluded, false);
+  await h.settle();
 });

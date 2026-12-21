@@ -33,6 +33,23 @@ function isDeviceTimeRange(range, clock) {
 
 export const isDigitalOutputChannel = channel => /(?:^|\s)(?:command|output)$/i.test(channel.role || "");
 
+const normalizedUnit = unit => String(unit || "").replace(/\s+/g, "").toLowerCase();
+const isPositioner = series => series.kind === "analog" && normalizedUnit(series.unit) === "ma"
+  && /^V-/i.test(String(series.name || "").trim()) && !/[-_]FB\s*$/i.test(series.name);
+
+function loggedCurrent(point) {
+  const unit = normalizedUnit(point.previousUnit);
+  return point.previousValid !== false && Number.isFinite(point.previousValue) && (!unit || unit === "ma")
+    ? point.previousValue : point.valid === false ? null : point.value;
+}
+
+// Keep source indexes stable for saved calculations. An explicit Restore wins.
+export function isEventExcluded(series, index) {
+  const point = series.points[index];
+  if (point.excluded !== undefined) return point.excluded === true;
+  return index === 0 && isPositioner(series) && loggedCurrent(point) === 0;
+}
+
 function automaticTimeRange(series, clock) {
   const runStartMs = clock?.startMs;
   const runEndMs = clock?.endMs;
@@ -40,13 +57,13 @@ function automaticTimeRange(series, clock) {
     throw new Error("A valid shared test-run time span is required for the graph.");
   if (!Array.isArray(series?.points)) throw new Error("The graph series has no observation list.");
   let firstMs = Infinity, lastMs = -Infinity;
-  for (const point of series.points) {
+  for (const [pointIndex, point] of series.points.entries()) {
     if (Object.hasOwn(point, "excluded") && typeof point.excluded !== "boolean")
       throw new Error("A recorded event's excluded flag must be true or false.");
     if (!Number.isFinite(point.timeMs)) continue;
     if (point.timeMs < runStartMs || point.timeMs > runEndMs)
       throw new Error("An observation falls outside the shared test-run time span.");
-    if (point.excluded === true) continue;
+    if (isEventExcluded(series, pointIndex)) continue;
     firstMs = Math.min(firstMs, point.timeMs);
     lastMs = Math.max(lastMs, point.timeMs);
   }
@@ -156,7 +173,7 @@ export function buildTestChart(series, clock, {
         throw new Error("Observations must be ordered by time before connecting the graph.");
       latestTime = point.timeMs;
     }
-    if (point.excluded === true) { excludedCount += 1; continue; }
+    if (isEventExcluded(series, pointIndex)) { excludedCount += 1; continue; }
     if (!Number.isFinite(point.timeMs)) {
       invalid.push({ ...point, pointIndex, x: null });
       sequence.push(null);
@@ -187,12 +204,8 @@ export function buildTestChart(series, clock, {
     ? sequence[0] : null;
   // PRONETA records "from X to Y". The first retained change supplies
   // the positioner's starting current without adding a synthetic event.
-  const positioner = series.kind === "analog" && unit === "ma"
-    && /^V-/i.test(signalName) && !feedback ? sequence[0] : null;
-  const previousUnit = String(positioner?.previousUnit || "").replace(/\s+/g, "").toLowerCase();
-  const initialCurrent = positioner && positioner.previousValid !== false
-    && Number.isFinite(positioner.previousValue) && (!previousUnit || previousUnit === unit)
-    ? positioner.previousValue : positioner?.value;
+  const positioner = isPositioner(series) ? sequence[0] : null;
+  const initialCurrent = positioner && loggedCurrent(positioner);
   const defaultRange = unit === "ma" && /(?:[-_]POS$|^(?:PD|DP)-)/i.test(signalName)
     ? [0, 25] : unit === "°c" ? [20, 30] : null;
   if (series.kind === "digital") {

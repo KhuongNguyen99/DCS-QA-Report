@@ -1,5 +1,5 @@
 import { deviceGraphEntries } from "./test-graph-order.js";
-import { formatSourceTime, formatTestValue } from "./test-chart.js";
+import { formatSourceTime, formatTestValue, isEventExcluded } from "./test-chart.js";
 
 const STYLES = new Set(["auto", "line", "step", "smooth"]);
 const UNITS = { s: 1000, min: 60_000, h: 3_600_000 };
@@ -96,7 +96,7 @@ export function runGraphEntries(run, tools = run?.graphTools) {
 
 const validClock = clock => timestamp(clock?.startMs) && timestamp(clock?.endMs) && clock.startMs <= clock.endMs;
 const inClock = (timeMs, clock) => timestamp(timeMs) && timeMs >= clock.startMs && timeMs <= clock.endMs;
-const validObservation = (point, series) => object(point) && point.excluded !== true && point.valid !== false
+const validObservation = (point, series) => object(point) && point.valid !== false
   && timestamp(point.timeMs) && Number.isFinite(point.value)
   && (series.kind !== "digital" || point.value === 0 || point.value === 1);
 
@@ -112,7 +112,7 @@ function sourceEvents(series, clock) {
       if (point.timeMs < latest) throw new Error("The referenced observations must be ordered by time.");
       latest = point.timeMs;
     }
-    if (validObservation(point, series)) events.push({ point, pointIndex });
+    if (!isEventExcluded(series, pointIndex) && validObservation(point, series)) events.push({ point, pointIndex });
   }
   return events;
 }

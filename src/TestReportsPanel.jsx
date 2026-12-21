@@ -4,7 +4,7 @@ import { revisionNumber } from "./domain.js";
 import PhotoGallery from "./PhotoGallery.jsx";
 import { parsePronetaFiles } from "./proneta-parser.js";
 import { importNoteClarification } from "./proneta-notes.js";
-import { isTestTimeRange, formatSourceTime, formatTestValue, isDigitalOutputChannel } from "./test-chart.js";
+import { isTestTimeRange, formatSourceTime, formatTestValue, isDigitalOutputChannel, isEventExcluded } from "./test-chart.js";
 import { buildAnnotatedTestChart, deviceCalculationTimeRange } from "./test-graph-annotations.js";
 import { testCommentDraftScope, readTestCommentDrafts, writeTestCommentDraft, removeTestCommentDraft } from "./test-comment-drafts.js";
 import { testCommentBlocks } from "./test-comment-format.js";
@@ -275,8 +275,8 @@ export function TestSeriesChart({ series, clock, timeRange = null, deviceTimeRan
   catch (e) { return <p className="field-error">{e.message}</p>; }
   const { plot } = chart;
   const entries = series.points.map((point, index) => ({ point, index }));
-  const retained = entries.filter(({ point }) => point.excluded !== true);
-  const removed = entries.filter(({ point }) => point.excluded === true);
+  const retained = entries.filter(({ index }) => !isEventExcluded(series, index));
+  const removed = entries.filter(({ index }) => isEventExcluded(series, index));
   const graphClock = { ...clock, startMs: chart.domain.startMs, endMs: chart.domain.endMs };
   const calculationSummary = chart.annotations.map(calculationDescription).join("; ");
   return (
@@ -607,8 +607,8 @@ function ScopedTestReportsPanel({
     const eventEdits = [];
     for (const device of run?.devices || []) for (const channel of device.channels || [])
       (channel.series || []).forEach((series, seriesIndex) => (series.points || []).forEach((point, pointIndex) => {
-        if (point.excluded === true) eventEdits.push(createTestEventEdit(run,
-          { deviceId: device.id, channelId: channel.id, seriesIndex, pointIndex }, true));
+        if (typeof point.excluded === "boolean") eventEdits.push(createTestEventEdit(run,
+          { deviceId: device.id, channelId: channel.id, seriesIndex, pointIndex }, point.excluded));
       }));
     return {
       revision: project.revision, walkdownId: project.walkdownId,

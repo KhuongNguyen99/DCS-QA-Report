@@ -383,3 +383,14 @@ test("referenced source validation cannot be bypassed by hidden or excluded obse
     }
   }
 });
+
+test("positioner triggers skip the initial zero-start row until restored", () => {
+  const run = fixture();
+  const entry = runGraphEntries(run)[2];
+  entry.series.name = "V-3511-POS";
+  entry.series.points[0].previousValue = 0;
+  const calculation = measurement(trigger(entry, ">=", 4), time(30000));
+  assert.equal(resolveGraphMeasurement(run, calculation).value, 18);
+  entry.series.points[0].excluded = false;
+  assert.equal(resolveGraphMeasurement(run, calculation).value, 30);
+});

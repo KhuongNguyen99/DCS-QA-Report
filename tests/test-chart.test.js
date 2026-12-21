@@ -1023,3 +1023,22 @@ test("positioner initial current respects retained events, units, zero and scale
   assert.ok(chart({ previousValue: 27 }).domain.max > 27);
   assert.equal(chart({ valid: false }).initialState, null);
 });
+
+test("only the original zero-start positioner row is removed, and Restore overrides it", () => {
+  const series = { name: "V-3511-POS", kind: "analog", unit: "mA", points: [
+    point(1000, 4, { previousValue: 0, previousUnit: "mA" }),
+    point(20000, 12, { previousValue: 8 }),
+    point(30000, 0, { previousValue: 12 }),
+    point(40000, 6, { previousValue: 0 }),
+  ] };
+  const chart = buildTestChart(series, clock);
+  assert.deepEqual(chart.points.map(p => p.pointIndex), [1, 2, 3]);
+  assert.equal(chart.excludedCount, 1);
+  assert.equal(chart.initialState, 8);
+  assert.ok(chart.domain.startMs > series.points[0].timeMs);
+  assert.equal(buildTestChart({ ...series, name: "PD-3511" }, clock).excludedCount, 0);
+  assert.equal(buildTestChart({ ...series, points: series.points.slice(0, 1) }, clock).observedCount, 0);
+  assert.equal(series.points[0].excluded, undefined);
+  series.points[0].excluded = false;
+  assert.equal(buildTestChart(series, clock).observedCount, 4);
+});
