@@ -573,8 +573,23 @@ function previewEventMerge(run, draft) {
         if (shared[key]) compare(deviceId + " graph " + key, graph[key], shared[key]);
         else { shared[key] = graph[key]; additions.push(deviceId + " graph " + key + ": " + graph[key]); }
       }
-      if (draft.runVersion && graph.measurements.length && canonical(graph.measurements) !== canonical(shared.measurements))
-        differences.push(deviceId + " calculations: " + graph.measurements.map(m => m.name).join(", "));
+      const describe = (record, measurement) => {
+        if (!measurement) return "missing";
+        const result = resolveGraphMeasurement(record, measurement);
+        if (result.status !== "resolved") return result.reason;
+        const endpoint = point => point.detail + " at " + new Date(point.timeMs).toISOString().slice(11, 23)
+          + (point.value == null ? "" : " (" + point.value + ")");
+        return result.value + " " + result.unit + " from " + endpoint(result.start) + " to " + endpoint(result.end);
+      };
+      const definition = ({ id, ...fields }) => canonical(fields);
+      const remaining = [...(shared.measurements || [])];
+      for (const measurement of graph.measurements || []) {
+        const index = remaining.findIndex(m => definition(m) === definition(measurement));
+        if (index >= 0) { remaining.splice(index, 1); continue; }
+        const other = remaining.find(m => m.id === measurement.id) || remaining.find(m => m.name === measurement.name);
+        differences.push(deviceId + " " + measurement.name + " (local: " + describe(data, measurement)
+          + ", shared: " + describe(run, other) + ")");
+      }
     }
     assertGraphTools(tools);
   }

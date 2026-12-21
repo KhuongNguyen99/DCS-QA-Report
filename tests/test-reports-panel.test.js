@@ -2236,3 +2236,20 @@ test("recovery identifies differing local comments and lists the corresponding e
   assert.match(h.text(), /Event review: Remove PD-EXAMPLE/);
   assert.equal(h.button("Save merged test run"), undefined);
 });
+
+test("recovery shows local and shared durations when a calculation endpoint changed", async t => {
+  const run = eventRun();
+  const graphKey = deviceGraphEntries(run.devices[0])[0].key;
+  run.graphTools = { version: 1, deviceNames: [], graphs: [{ deviceId: "valve", graphKey,
+    measurements: [{ id: "open", name: "Open Time", unit: "s", start: { kind: "time", timeMs: startMs },
+      end: { kind: "time", timeMs: startMs + 30000 } }] }] };
+  const old = await setup(t, { runs: [run] });
+  await old.click(old.button("Remove event from PD-EXAMPLE, source row 3"));
+  const latest = structuredClone(run);
+  latest.runVersion++;
+  latest.graphTools.graphs[0].measurements[0].end.timeMs -= 1000;
+  const h = await setup(t, { runs: [latest] }, { stored: old.stored() });
+  await h.click(h.button("Preview event merge"));
+  assert.match(h.text(), /local: 30 s.*shared: 29 s/);
+  assert.equal(h.button("Save merged test run"), undefined);
+});
