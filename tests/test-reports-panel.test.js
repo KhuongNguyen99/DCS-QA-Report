@@ -632,7 +632,8 @@ test("SVG feedback graphs keep automatic 0.0 V steps when a -FB source is rename
   const [linear, feedback] = run.devices[0].channels.map(channel => channel.series[0]);
   const sample = linear.points[0];
   Object.assign(linear, { name: "V-3501-POS", kind: "analog", unit: "mA", points: [
-    { ...sample, timeMs: startMs + 1000, value: 4, rawValue: "4 mA" },
+    { ...sample, timeMs: startMs + 1000, value: 4, rawValue: "4 mA",
+      previousValue: 12.6, previousRawValue: "12.6 mA", previousUnit: "mA", previousValid: true },
     { ...sample, timeMs: startMs + 30_000, value: 20, rawValue: "20 mA" },
   ] });
   Object.assign(feedback, { name: "V-3511-Y-FB", kind: "analog", unit: "V", points: [
@@ -685,8 +686,11 @@ test("SVG feedback graphs keep automatic 0.0 V steps when a -FB source is rename
   assert.equal(jump.getAttribute("y2"), dots[1].getAttribute("cy"));
   assert.match(figure.querySelector("p").textContent, /Steps/);
   const other = figures.find(item => item.querySelector("figcaption strong").textContent === "V-3501-POS");
-  const diagonal = other.querySelector(".test-trace");
-  assert.equal(other.querySelectorAll(".test-trace").length, 1);
+  const [initialChange, diagonal] = other.querySelectorAll(".test-trace");
+  assert.match(other.querySelector("p").textContent, /Initial value 12\.6 mA/);
+  assert.equal(other.querySelectorAll(".test-trace").length, 2);
+  assert.equal(initialChange.getAttribute("x1"), initialChange.getAttribute("x2"));
+  assert.equal(initialChange.getAttribute("y2"), diagonal.getAttribute("y1"));
   assert.notEqual(diagonal.getAttribute("x1"), diagonal.getAttribute("x2"));
   assert.notEqual(diagonal.getAttribute("y1"), diagonal.getAttribute("y2"));
   const coordinates = line => ["x1", "y1", "x2", "y2"].map(attribute => line.getAttribute(attribute));

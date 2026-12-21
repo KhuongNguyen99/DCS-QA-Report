@@ -915,7 +915,11 @@ test("PDF feedback traces start at 0.0 V, keep measured steps, and do not reset 
     near(tail.to.x, feedback.right);
     assert.ok(result.blocks[feedback.page].some(block => block.text === "V"), "the PDF keeps the original voltage unit");
     const position = readPlot(result, "V-3501-POS");
-    const diagonals = position.traces.filter(line => line.dash.length === 0);
+    const [initialChange, ...diagonals] = position.traces.filter(line => line.dash.length === 0);
+    assert.match(result.text, /Initial value 0 mA/);
+    near(initialChange.from.x, initialChange.to.x);
+    assert.notEqual(initialChange.from.y, initialChange.to.y);
+    same(initialChange.to, diagonals[0].from);
     assert.equal(diagonals.length, 2);
     assert.ok(diagonals.every(line => line.from.x !== line.to.x && line.from.y !== line.to.y));
     const later = await pdfContent(await createTestReportPdf({ state,
