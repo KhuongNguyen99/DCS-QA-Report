@@ -530,6 +530,42 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
   </div>;
 }
 
+// Older drafts have no common base snapshot. Only replay event edits whose
+// original source identities still match, keeping the latest shared content.
+function previewEventMerge(run, draft) {
+  if (sourceHashes(run.sources) !== sourceHashes(draft.sources))
+    throw new Error("The source files changed. The local edits have been kept.");
+  if (draft.name !== run.name || draft.software.name !== run.software.name
+    || draft.software.version !== run.software.version || draft.timeZone !== (run.clock.timeZone || UNKNOWN_TIME_ZONE)
+    || (draft.comment && draft.comment !== run.comment)
+    || Object.entries(draft.deviceComments).some(([id, text]) => text && text !== run.devices.find(d => d.id === id)?.comment)
+    || Object.entries(draft.manualStatuses || {}).some(([id, value]) => value !== (run.devices.find(d => d.id === id)?.manualStatus ?? null))
+    || (draft.graphTools && (draft.graphTools.graphs.length || draft.graphTools.deviceNames.length)
+      && JSON.stringify(draft.graphTools) !== JSON.stringify(run.graphTools)))
+    throw new Error("Local details differ from the shared run. Review both versions before merging event edits.");
+  const data = applyTestEventEdits(run, draft.eventEdits);
+  const changes = draft.eventEdits.map(edit => {
+    const channel = run.devices.find(d => d.id === edit.deviceId).channels.find(c => c.id === edit.channelId);
+    const series = channel.series[edit.seriesIndex];
+    const point = series.points[edit.pointIndex];
+    if (typeof point.excluded === "boolean" && point.excluded !== edit.excluded)
+      throw new Error("A shared event has a conflicting removal or restoration. The local draft is unchanged.");
+    return (edit.excluded ? "Remove " : "Restore ") + series.name + " · source row " + point.sourceRow
+      + " · " + point.time + " · " + point.rawValue;
+  });
+  let calculationCount = 0;
+  for (const graph of run.graphTools?.graphs || []) for (const measurement of graph.measurements || []) {
+    const before = resolveGraphMeasurement(run, measurement);
+    const after = resolveGraphMeasurement(data, measurement);
+    if (before.status !== "resolved" || after.status !== "resolved"
+      || before.start.pointIndex !== after.start.pointIndex || before.end.pointIndex !== after.end.pointIndex
+      || before.start.timeMs !== after.start.timeMs || before.end.timeMs !== after.end.timeMs)
+      throw new Error("The edits conflict with " + measurement.name + " on " + graph.deviceId + ". Neither version was changed.");
+    calculationCount += 1;
+  }
+  return { data, changes, count: calculationCount };
+}
+
 export default function TestReportsPanel(props) {
   const scope = testCommentDraftScope(props.storageScope, props.inspector?.id, props.project.walkdownId);
   return <ScopedTestReportsPanel key={scope || "unscoped"} {...props} cacheScope={scope} />;
@@ -690,6 +726,34 @@ function ScopedTestReportsPanel({
     updateDraft({ ...next, graphTools: structuredClone(graphTools) });
     setConfirmDelete(null); setError("");
   }
+  const [merge, setMerge] = useState(null);
+  const canMerge = draft?.recovered && !draft.requiresFiles && draft.eventEdits?.length > 0
+    && draft.revision === project.revision && draft.walkdownId === project.walkdownId
+    && draft.runVersion != null && draftRun && draft.runVersion < draftRun.runVersion && canEdit(draftRun);
+  const reviewed = canMerge && merge?.draft === draft && merge.version === draftRun.runVersion;
+  function reviewMerge() {
+    setError("");
+    try {
+      setMerge({ ...previewEventMerge(draftRun, draft), draft, version: draftRun.runVersion });
+    } catch (failure) { setError(failure.message); }
+  }
+  async function saveMerge() {
+    if (!reviewed || blocked || busyRef.current || graphEditorDirty) return;
+    const cached = readTestCommentDrafts(cacheScope).drafts.find(d => d.id === draft.id && d.revision === draft.revision);
+    if (!cached || cached.updatedAt !== draft.updatedAt) {
+      setError("The local draft changed. Reopen the report and review it again.");
+      return;
+    }
+    busyRef.current = true; setBusy("merge"); setError("");
+    try {
+      await onSave(merge.data, draft.revision);
+      setMerge(null);
+      const latest = readTestCommentDrafts(cacheScope).drafts.find(d => d.id === draft.id && d.revision === draft.revision);
+      if (latest?.updatedAt === draft.updatedAt) finishDraft();
+      else setError("Saved the merge. A newer local draft was retained. Reopen the report to review it.");
+    } catch (failure) { setError(failure.message); }
+    finally { busyRef.current = false; setBusy(""); }
+  }
   function discard() {
     if (busyRef.current || graphEditorDirty) return;
     ++parseRef.current; finishDraft(); setError("");
@@ -793,7 +857,17 @@ function ScopedTestReportsPanel({
       {draft.eventReplayError && <p className="field-error" role="alert">{draft.eventReplayError}</p>}
       {(readOnly || stale) && <p className="field-error" role="alert">{checkerRequired && !stale
         ? "Save Checked by to resume this test run. Your pending changes are retained and will be available after the name is saved."
+        : canMerge ? "The shared test run has changed. Review the recovered event edits before saving."
         : "This revision or test run was closed or changed. Your local preview is retained for review and copying. Discard this draft and reopen the current run before saving."}</p>}
+      {canMerge && <section aria-label="Event recovery">
+        {!reviewed ? <button type="button" className="button secondary" disabled={blocked} onClick={reviewMerge}>Preview event merge</button>
+          : <>
+            <p>Apply these edits to saved version {merge.version}. Keep shared comments, device results and {merge.count} {merge.count === 1 ? "calculation" : "calculations"} with unchanged endpoints.</p>
+            <ul>{merge.changes.map((change, i) => <li key={i}>{change}</li>)}</ul>
+            <button type="button" className="button primary" disabled={blocked} onClick={saveMerge}>Save merged test run</button>
+            <button type="button" className="button secondary" disabled={blocked} onClick={() => setMerge(null)}>Cancel preview</button>
+          </>}
+      </section>}
       {draft.recovered && draft.requiresFiles && !draft.data && <p role="status">Reselect the original source files to restore this import before saving: {draft.sources.map(source => source.name).join(", ") || "the files for this test run"}.</p>}
       <fieldset disabled={blocked || readOnly || stale || graphEditorDirty}>
         <div className="test-metadata-grid">

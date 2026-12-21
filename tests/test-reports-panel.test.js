@@ -2159,3 +2159,41 @@ test("a positioner's first change from zero is listed under Removed events and c
   assert.equal(h.window.calls[0].payload.devices[0].channels[0].series[1].points[0].excluded, false);
   await h.settle();
 });
+
+test("recovery previews matching event edits and preserves newer calculations and comments through retry", async t => {
+  const run = eventRun();
+  const old = await setup(t, { runs: [run] });
+  await old.click(old.button('Remove event from PD-EXAMPLE, source row 3'));
+  const stored = old.stored();
+  const latest = structuredClone(run);
+  latest.runVersion += 2;
+  latest.devices[0].comment = "Opening time <1s";
+  const key = deviceGraphEntries(latest.devices[0])[0].key;
+  const trigger = { kind: "trigger", deviceId: "valve", graphKey: key, operator: ">=", threshold: 4 };
+  latest.graphTools = { version: 1, deviceNames: [], graphs: [{ deviceId: "valve", graphKey: key,
+    measurements: [{ id: "open", name: "Open Time", unit: "s", start: trigger, end: { kind: "time", timeMs: startMs + 30000 } }] }] };
+  const h = await setup(t, { runs: [latest] }, { stored });
+  await h.click(h.button("Preview event merge"));
+  assert.match(h.text(), /1 calculation with unchanged endpoints/);
+  assert.deepEqual(h.stored(), stored);
+  await h.click(h.button("Save merged test run"));
+  const expected = structuredClone(latest);
+  expected.devices[0].channels[0].series[1].points[1].excluded = true;
+  assert.deepEqual(structuredClone(h.window.calls[0].payload), expected);
+  await h.settle("Connection lost");
+  assert.deepEqual(h.stored(), stored);
+  await h.click(h.button("Save merged test run"));
+  await h.settle();
+  assert.deepEqual(h.stored(), {});
+  trigger.threshold = 50;
+  const blocked = await setup(t, { runs: [latest] }, { stored });
+  await blocked.click(blocked.button("Preview event merge"));
+  assert.match(blocked.text(), /conflict with Open Time/);
+  assert.equal(blocked.button("Save merged test run"), undefined);
+  assert.deepEqual(blocked.stored(), stored);
+  latest.devices[0].channels[0].series[1].points[1].value = 99;
+  const changed = await setup(t, { runs: [latest] }, { stored });
+  await changed.click(changed.button("Preview event merge"));
+  assert.equal(changed.button("Save merged test run"), undefined);
+  assert.match(changed.text(), /no longer match/);
+});
