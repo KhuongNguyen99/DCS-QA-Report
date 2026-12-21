@@ -559,11 +559,27 @@ test("App keeps a bulk queue pinned to its opening revision across remote closeo
   });
 });
 
+async function takeRecordPhoto(h) {
+  const record = h.document.querySelector("dialog.record-dialog");
+  const capture = record.querySelector('input[type="file"][capture="environment"]');
+  assert.equal(capture.accept, "image/*");
+  let clicks = 0;
+  capture.addEventListener("click", () => { clicks++; });
+  await h.click(h.button("Take photos", record));
+  assert.equal(clicks, 1);
+  assert.equal(h.document.querySelector("[data-camera]"), null);
+  const file = new h.window.File(["photo"], "capture.jpg", { type: "image/jpeg" });
+  Object.defineProperty(capture, "files", { value: [file] });
+  await h.window.act(async () => capture.dispatchEvent(new h.window.Event("change", { bubbles: true })));
+  assert.equal(h.window.currentCamera.initialPhoto, file);
+  assert.equal(h.window.currentCamera.target.key, DEVICE);
+}
+
 test("App pins an open camera's photo and quality writes to its original revision", async t => {
   const h = await setup(t);
   await h.nav("QC overview");
   await h.openDevice();
-  await h.click(h.button("Take photos", h.document.querySelector("dialog.record-dialog")));
+  await takeRecordPhoto(h);
   const oldPhoto = h.window.currentCamera.onPhoto;
   const oldQuality = h.window.currentCamera.onQuality;
   assert.equal(h.window.currentCamera.readOnly, false);
@@ -581,7 +597,7 @@ test("App pins an open camera's photo and quality writes to its original revisio
   assert.equal(h.server.calls.filter(call => ["addPhoto", "setQuality"].includes(call.kind)).length, 0);
   await h.click(h.button("Close camera"));
   await checkReport(h);
-  await h.click(h.button("Take photos", h.document.querySelector("dialog.record-dialog")));
+  await takeRecordPhoto(h);
   assert.equal(h.window.currentCamera.readOnly, false);
   await h.window.act(async () => h.window.currentCamera.onQuality("good"));
   await h.window.act(async () => h.window.currentCamera.onPhoto({ name: "new-camera.jpg", width: 800, height: 600 }));

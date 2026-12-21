@@ -508,9 +508,9 @@ function App() {
     if (!readyToDocument()) return;
     openCamera(null, terminal);
   }
-  function openCamera(target, terminal) {
+  function openCamera(target, terminal, initialPhoto = null) {
     if (!readyToDocument()) return;
-    setCamera({ target, terminal, backend: writeBackend, revision: reportRevision });
+    setCamera({ target, terminal, initialPhoto, backend: writeBackend, revision: reportRevision });
   }
   function readyToDocument() {
     if (editable) return true;
@@ -1648,10 +1648,7 @@ function App() {
               )
             }
             backend={writeBackend || backend}
-            onCamera={() => {
-              if (!readyToDocument()) return;
-              openCamera(record, record.terminal);
-            }}
+            onCamera={(file) => openCamera(record, record.terminal, file)}
             onPhoto={(photo) =>
               mutate(() => writeBackend.addPhoto(record.key, photo))
             }
@@ -1680,6 +1677,7 @@ function App() {
         <CameraDialog
           skidName={state.project?.skidName}
           target={camera.target}
+          initialPhoto={camera.initialPhoto}
           devices={schedule.devices}
           terminal={camera.terminal}
           quality={
@@ -2033,6 +2031,7 @@ function RecordPanel({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const input = useRef(null);
+  const capture = useRef(null);
   const photos = photosFor(target.key, state);
   const comments = commentsFor(target.key, state);
   const status = recordStatus(target.key, state);
@@ -2129,13 +2128,26 @@ function RecordPanel({
           <button
             className="small-button green"
             disabled={!connected || readOnly || Boolean(busy) || qualityDisabled}
-            onClick={onCamera}
+            onClick={() => capture.current.click()}
           >
             <Icon name="camera" size={16} />
             Take photos
           </button>
         </div>
         } />
+      <input
+        ref={capture}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        hidden
+        disabled={!connected || readOnly || qualityDisabled || Boolean(busy)}
+        onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (file && !event.currentTarget.disabled) onCamera(file);
+        }}
+      />
       <input
         ref={input}
         type="file"

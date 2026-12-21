@@ -13,6 +13,7 @@ function errorMessage(error, fallback) {
 export default function CameraDialog({
   skidName,
   target,
+  initialPhoto = null,
   devices = [],
   terminal = null,
   quality,
@@ -197,9 +198,17 @@ export default function CameraDialog({
     if (file && mode === "scan") await readLabel(file);
   }
 
+  useEffect(() => {
+    if (initialPhoto) reviewPhoto(initialPhoto);
+  }, [initialPhoto]);
+
   function onPhotoFile(event) {
     const file = event.target.files?.[0];
     event.target.value = "";
+    reviewPhoto(file);
+  }
+
+  function reviewPhoto(file) {
     if (!file || mode !== "photo" || !mountedRef.current || readOnlyRef.current || savingRef.current) return;
     try {
       showPreview(file, file.name);
