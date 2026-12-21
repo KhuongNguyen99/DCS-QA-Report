@@ -249,6 +249,7 @@ function createServer({ initiallyClosed = false, checkedByName = "Original check
   };
   server.workspace = {
     getSession,
+    connect: getSession,
     async createWalkdown(name) {
       assert.equal(server.hasReport, false, "this fixture creates its first report");
       server.calls.push({ kind: "create", name });
@@ -775,7 +776,7 @@ async function chooseTestSetupPhotos(h, ...names) {
   assert.equal(h.button("Save & next").disabled, false, "the selected image is prepared for review");
 }
 
-test("App retains an unsaved setup bulk queue and blocks run changes, approval, and signout until discard", async t => {
+test("App retains an unsaved setup bulk queue and blocks run changes, approval, and connection changes until discard", async t => {
   const h = await setup(t);
   const otherRun = { ...testRun(), id: "55555555-5555-4555-8555-555555555555", name: "Pressure test" };
   h.server.state.testRuns = [testRun(), otherRun];
@@ -797,7 +798,8 @@ test("App retains an unsaved setup bulk queue and blocks run changes, approval, 
   await h.click(h.button("Approve & close"));
   assert.equal(h.server.calls.some(call => call.kind === "approve"), false);
   await h.nav("Workspace");
-  assert.equal(h.button("Sign out").disabled, true);
+  assert.doesNotMatch(h.document.body.textContent, /Sign out|Inspector sign-in|Sign in/i);
+  assert.equal(h.document.querySelector(".workspace-settings fieldset").disabled, true);
   await h.nav("Test reports");
   assert.equal(h.document.querySelector(".test-setup-bulk-dialog textarea").value, "Unsaved setup caption");
 
@@ -820,7 +822,7 @@ test("App retains an unsaved setup bulk queue and blocks run changes, approval, 
   await h.nav("Report");
   assert.equal(h.button("Approve & close").disabled, false);
   await h.nav("Workspace");
-  assert.equal(h.button("Sign out").disabled, false);
+  assert.equal(h.document.querySelector(".workspace-settings fieldset").disabled, false);
   assert.deepEqual(h.server.calls, [], "discarded images and captions never reach the database");
 });
 
@@ -863,7 +865,7 @@ test("App saves bulk photos with captions once and advances after a successful w
   assert.equal(h.document.querySelector(".test-run-toolbar select").disabled, false);
   assert.equal(h.document.querySelector("#skid-report").disabled, false);
   await h.nav("Workspace");
-  assert.equal(h.button("Sign out").disabled, false);
+  assert.equal(h.document.querySelector(".workspace-settings fieldset").disabled, false);
   await h.nav("Report");
   assert.equal(h.button("Approve & close").disabled, false);
 });
@@ -1006,7 +1008,7 @@ test("App keeps unsaved test edits across navigation, locks approval, and export
   await h.fill(name, "Reviewed valve test");
   assert.equal(h.document.querySelector("#skid-report").disabled, true);
   await h.nav("Workspace");
-  assert.equal(h.button("Sign out").disabled, true);
+  assert.equal(h.document.querySelector(".workspace-settings fieldset").disabled, true);
   await h.nav("Report");
   assert.equal(h.button("Approve & close").disabled, true);
   await h.click(h.button("Review test reports"));
