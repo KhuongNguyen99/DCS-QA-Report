@@ -2197,3 +2197,27 @@ test("recovery previews matching event edits and preserves newer calculations an
   assert.equal(changed.button("Save merged test run"), undefined);
   assert.match(changed.text(), /no longer match/);
 });
+
+test("recovery clears duplicate exclusions with an expanded shared note without rewriting the run", async t => {
+  const run = eventRun();
+  run.devices[0].comment = "Opening time <1s.";
+  const old = await setup(t, { runs: [run] });
+  await old.click(old.button("Remove event from PD-EXAMPLE, source row 3"));
+  const stored = old.stored();
+  const latest = structuredClone(run);
+  latest.runVersion++;
+  latest.devices[0].comment = "Peak feedback was 0.28 V. Opening time <1s. Closing time was 1 s.";
+  latest.devices[0].manualStatus = "Passed";
+  latest.devices[0].channels[0].series[1].points[1].excluded = true;
+  const h = await setup(t, { runs: [latest] }, { stored });
+  await h.click(h.button("Preview event merge"));
+  assert.match(h.text(), /Already saved/);
+  await h.click(h.button("Use saved version and clear local draft"));
+  assert.equal(h.window.calls.length, 0);
+  assert.deepEqual(h.stored(), {});
+  latest.devices[0].comment = "Different note.";
+  const changed = await setup(t, { runs: [latest] }, { stored });
+  await changed.click(changed.button("Preview event merge"));
+  assert.match(changed.text(), /Local details differ/);
+  assert.deepEqual(changed.stored(), stored);
+});

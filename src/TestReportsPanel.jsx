@@ -538,19 +538,22 @@ function previewEventMerge(run, draft) {
   if (draft.name !== run.name || draft.software.name !== run.software.name
     || draft.software.version !== run.software.version || draft.timeZone !== (run.clock.timeZone || UNKNOWN_TIME_ZONE)
     || (draft.comment && draft.comment !== run.comment)
-    || Object.entries(draft.deviceComments).some(([id, text]) => text && text !== run.devices.find(d => d.id === id)?.comment)
+    || Object.entries(draft.deviceComments).some(([id, text]) => text && !run.devices.find(d => d.id === id)?.comment?.includes(text))
     || Object.entries(draft.manualStatuses || {}).some(([id, value]) => value !== (run.devices.find(d => d.id === id)?.manualStatus ?? null))
     || (draft.graphTools && (draft.graphTools.graphs.length || draft.graphTools.deviceNames.length)
       && JSON.stringify(draft.graphTools) !== JSON.stringify(run.graphTools)))
     throw new Error("Local details differ from the shared run. Review both versions before merging event edits.");
   const data = applyTestEventEdits(run, draft.eventEdits);
+  let pending = 0;
   const changes = draft.eventEdits.map(edit => {
     const channel = run.devices.find(d => d.id === edit.deviceId).channels.find(c => c.id === edit.channelId);
     const series = channel.series[edit.seriesIndex];
     const point = series.points[edit.pointIndex];
     if (typeof point.excluded === "boolean" && point.excluded !== edit.excluded)
       throw new Error("A shared event has a conflicting removal or restoration. The local draft is unchanged.");
-    return (edit.excluded ? "Remove " : "Restore ") + series.name + " · source row " + point.sourceRow
+    const saved = point.excluded === edit.excluded;
+    if (!saved) pending += 1;
+    return (saved ? "Already saved · " : "") + (edit.excluded ? "Remove " : "Restore ") + series.name + " · source row " + point.sourceRow
       + " · " + point.time + " · " + point.rawValue;
   });
   let calculationCount = 0;
@@ -563,7 +566,7 @@ function previewEventMerge(run, draft) {
       throw new Error("The edits conflict with " + measurement.name + " on " + graph.deviceId + ". Neither version was changed.");
     calculationCount += 1;
   }
-  return { data, changes, count: calculationCount };
+  return { data, changes, pending, count: calculationCount };
 }
 
 export default function TestReportsPanel(props) {
@@ -744,6 +747,7 @@ function ScopedTestReportsPanel({
       setError("The local draft changed. Reopen the report and review it again.");
       return;
     }
+    if (!merge.pending) { setMerge(null); finishDraft(); setError(""); return; }
     busyRef.current = true; setBusy("merge"); setError("");
     try {
       await onSave(merge.data, draft.revision);
@@ -862,9 +866,9 @@ function ScopedTestReportsPanel({
       {canMerge && <section aria-label="Event recovery">
         {!reviewed ? <button type="button" className="button secondary" disabled={blocked} onClick={reviewMerge}>Preview event merge</button>
           : <>
-            <p>Apply these edits to saved version {merge.version}. Keep shared comments, device results and {merge.count} {merge.count === 1 ? "calculation" : "calculations"} with unchanged endpoints.</p>
+            <p>{merge.pending ? "Apply pending edits to" : "All listed edits are already in"} saved version {merge.version}. Keep shared comments, device results and {merge.count} {merge.count === 1 ? "calculation" : "calculations"} with unchanged endpoints.</p>
             <ul>{merge.changes.map((change, i) => <li key={i}>{change}</li>)}</ul>
-            <button type="button" className="button primary" disabled={blocked} onClick={saveMerge}>Save merged test run</button>
+            <button type="button" className="button primary" disabled={blocked} onClick={saveMerge}>{merge.pending ? "Save merged test run" : "Use saved version and clear local draft"}</button>
             <button type="button" className="button secondary" disabled={blocked} onClick={() => setMerge(null)}>Cancel preview</button>
           </>}
       </section>}
