@@ -16,7 +16,7 @@ Use a dedicated Supabase project. In its SQL Editor, run the entire [`schema.sql
 
 To upgrade an existing named-walkdown deployment, install [`equipment-inspections.sql`](./equipment-inspections.sql) if the equipment catalog is not already present, then run [`qc-revisions.sql`](./qc-revisions.sql), [`proneta-test-reports.sql`](./proneta-test-reports.sql), and `VERIFY.sql`. The revision migration preserves all inspection data and current revision numbers, leaves previously unapproved reports as editable drafts, and adds approval, closeout, immutable revision history, and comment removal. The test-report migration adds private PRONETA runs to that same revision lifecycle. No existing report is approved automatically. Rerunning the migrations preserves closed revisions, including old snapshots that have no test runs. The current `schema.sql` includes the same changes for new installations.
 
-The GitHub Actions deployment token needs Database and Auth read-write access for this project. Deployment enables anonymous sessions after verifying the database migrations.
+The GitHub Actions deployment token needs Database read-write access for this project. Deployment checks public Auth settings after verifying the database migrations.
 
 To upgrade the older single-report deployment, run [`named-walkdowns.sql`](./named-walkdowns.sql), then `equipment-inspections.sql`, `qc-revisions.sql`, `proneta-test-reports.sql`, and `VERIFY.sql`. The first migration atomically moves all existing inspection data into **Unassigned skid**, preserving IDs, photo paths, timestamps, status, and its previous revision. An inspector must manually rename that skid before adding evidence, comments, quality, completion, or voice drafts. New skids require unique names of 1–120 characters and start with 39 empty inspection rows at report revision 1 after the revision migration. Names are unique without regard to case; IDs remain stable after renaming.
 
@@ -32,7 +32,7 @@ Check the verification output: 28 catalog devices, 8 terminals, 3 equipment targ
 
 ## 2. Enable guest sessions
 
-The Pages workflow enables anonymous sign-ins automatically. For manual setup, enable anonymous sign-ins under Supabase Authentication. Keep the evidence bucket private. No email, OTP or inspector enrollment is needed.
+Enable anonymous sign-ins and new user signup under Supabase Authentication before deploying. The Pages workflow checks this setting. Keep the evidence bucket private. No email, OTP or inspector enrollment is needed.
 
 Guest IDs belong to browser sessions. Clearing site data creates a new identity. Existing named users retain their historical attribution and administrator privileges remain restricted to the administrator list. Removing an email from that list does not block a new guest session.
 

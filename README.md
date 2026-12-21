@@ -152,7 +152,7 @@ The current public browser configuration points to `ybeinufetluekswsulvj.supabas
 - [Read-only deployment verification](supabase/VERIFY.sql)
 - [Voice attempt limits](supabase/voice-rate-limit.sql)
 
-The deployment enables anonymous sessions in Supabase Auth. Each new browser gets a guest ID. Clearing site data or switching browsers loses access to that identity and its owner-only actions. Guest sign-offs identify a browser session, not a verified person. Existing inspector sessions and historical approvals are preserved.
+Enable anonymous sessions in Supabase Auth before deployment. Each new browser gets a guest ID. Clearing site data or switching browsers loses access to that identity and its owner-only actions. Guest sign-offs identify a browser session, not a verified person. Existing inspector sessions and historical approvals are preserved.
 
 The website deployment runs the tests and build, applies the repeatable QC revision and test-report migrations with the existing deployment environment, and verifies database protections before publishing the updated app. The migrations never approve an inspection automatically and preserve existing closed snapshots.
 
