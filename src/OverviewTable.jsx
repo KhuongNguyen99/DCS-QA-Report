@@ -170,7 +170,7 @@ export default function OverviewTable({
                         </span>
                       ) : (
                         <span className="not-documented">
-                          {connected ? "Not documented" : "Sign in to view"}
+                          {connected ? "Not documented" : "Disconnected"}
                         </span>
                       )}
                     </td>

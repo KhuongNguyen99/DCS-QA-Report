@@ -86,17 +86,9 @@ function fixture(overrides = {}) {
           error: null,
         };
       },
-      async signInWithOtp(args) {
-        calls.push(["sendCode", args]);
-        return { error: null };
-      },
-      async verifyOtp(args) {
-        calls.push(["verifyCode", args]);
-        return { data: { session: { user: { id: userId } } }, error: null };
-      },
-      async signOut(args) {
-        calls.push(["signOut", args]);
-        return { error: null };
+      async signInAnonymously() {
+        calls.push(["guest"]);
+        return { data: { session: { user: { id: userId, is_anonymous: true } } }, error: overrides.guestError };
       },
     },
     storage: {
@@ -477,36 +469,21 @@ test("configuration accepts only HTTPS/local URLs and public keys", () => {
   }
 });
 
-test("email code flow normalizes email and verifies membership before returning a session", async () => {
-  const { workspace: backend, calls } = fixture();
-  await backend.requestCode(" Inspector@Example.com ");
-  const session = await backend.verifyCode(
-    " Inspector@Example.com ",
-    " 123456 ",
-  );
-  assert.equal(calls[0][1].email, "inspector@example.com");
-  assert.deepEqual(calls[1], [
-    "verifyCode",
-    { email: "inspector@example.com", token: "123456", type: "email" },
-  ]);
-  assert.equal(calls[2][0], "qa_list_walkdowns");
-  assert.equal(session.user.id, userId);
-  await assert.rejects(
-    backend.verifyCode("inspector@example.com", "123"),
-    /numeric code/,
-  );
-  await assert.rejects(backend.requestCode("invalid"), /valid inspector email/);
+test("connection reuses a session or opens one guest session across concurrent calls", async () => {
+  const existing = fixture();
+  assert.equal((await existing.workspace.connect()).user.id, userId);
+  assert.deepEqual(existing.calls, [["session"]]);
+  const { workspace, calls } = fixture({ noSession: true });
+  const sessions = await Promise.all([workspace.connect(), workspace.connect()]);
+  assert.ok(sessions.every(session => session.user.is_anonymous));
+  assert.deepEqual(calls, [["session"], ["guest"]]);
 });
 
-test("verified nonmembers are signed out with the access error preserved", async () => {
-  const { workspace: backend, calls } = fixture({
-    rpcErrors: { qa_list_walkdowns: { message: "Not an approved inspector" } },
-  });
-  await assert.rejects(
-    backend.verifyCode("outsider@example.com", "123456"),
-    /Not an approved inspector/,
-  );
-  assert.deepEqual(calls.at(-1), ["signOut", { scope: "local" }]);
+test("guest connection failures can be retried", async () => {
+  const { workspace, calls } = fixture({ noSession: true, guestError: { message: "Offline" } });
+  await assert.rejects(workspace.connect(), /Offline/);
+  await assert.rejects(workspace.connect(), /Offline/);
+  assert.equal(calls.filter(([name]) => name === "guest").length, 2);
 });
 
 test("loadState returns one scoped shared snapshot", async () => {
@@ -755,7 +732,7 @@ test("photo validation rejects unsupported files, excess size, invalid dimension
   assert.equal(calls.length, 0);
   await assert.rejects(
     fixture({ noSession: true }).backend.addPhoto("device:V-3541", sample),
-    /Sign in/,
+    /Reconnect/,
   );
 });
 

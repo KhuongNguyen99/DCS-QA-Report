@@ -211,7 +211,7 @@ test("missing session cannot send audio and missing deployment has a readable se
         throw new Error("Must not send");
       },
     }),
-    /Sign in/,
+    /Reconnect/,
   );
   await assert.rejects(
     transcribeVoice({

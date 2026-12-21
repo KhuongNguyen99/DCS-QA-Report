@@ -2,7 +2,7 @@
 
 
 
-The static GitHub Pages app uses Supabase Auth, PostgreSQL, private Storage, and Realtime. Every signed-in, allowlisted inspector sees the same named skid walkdowns. Each skid has independent evidence, notes, quality, completion, and revisions, based on the shared revision-3 source schedule. Project data and inspection photos are protected by database policies; the browser receives only a public publishable/anon key.
+The app automatically starts a Supabase guest session. Anyone with the link can view the same reports and photos, edit drafts and close revisions. Private Storage and row-level security still enforce ownership and revision locks.
 
 
 
@@ -16,7 +16,7 @@ Use a dedicated Supabase project. In its SQL Editor, run the entire [`schema.sql
 
 To upgrade an existing named-walkdown deployment, install [`equipment-inspections.sql`](./equipment-inspections.sql) if the equipment catalog is not already present, then run [`qc-revisions.sql`](./qc-revisions.sql), [`proneta-test-reports.sql`](./proneta-test-reports.sql), and `VERIFY.sql`. The revision migration preserves all inspection data and current revision numbers, leaves previously unapproved reports as editable drafts, and adds approval, closeout, immutable revision history, and comment removal. The test-report migration adds private PRONETA runs to that same revision lifecycle. No existing report is approved automatically. Rerunning the migrations preserves closed revisions, including old snapshots that have no test runs. The current `schema.sql` includes the same changes for new installations.
 
-For database deployment through GitHub Actions, `SUPABASE_ACCESS_TOKEN` needs **Database: Read-write** on this project. A token limited to Edge Functions/Secrets cannot apply this migration. Replace the GitHub environment secret with a newly scoped token if Supabase returns `403` with `database_read` missing; existing token scopes cannot be edited. See [Supabase token permissions](https://supabase.com/docs/guides/platform/personal-access-tokens).
+The GitHub Actions deployment token needs Database and Auth read-write access for this project. Deployment enables anonymous sessions after verifying the database migrations.
 
 To upgrade the older single-report deployment, run [`named-walkdowns.sql`](./named-walkdowns.sql), then `equipment-inspections.sql`, `qc-revisions.sql`, `proneta-test-reports.sql`, and `VERIFY.sql`. The first migration atomically moves all existing inspection data into **Unassigned skid**, preserving IDs, photo paths, timestamps, status, and its previous revision. An inspector must manually rename that skid before adding evidence, comments, quality, completion, or voice drafts. New skids require unique names of 1–120 characters and start with 39 empty inspection rows at report revision 1 after the revision migration. Names are unique without regard to case; IDs remain stable after renaming.
 
@@ -30,81 +30,11 @@ Check the verification output: 28 catalog devices, 8 terminals, 3 equipment targ
 
 
 
-The initial administrator is `khuong@jeevyfabrication.com`. Add each inspector using the SQL Editor, replacing the example address and display name:
+## 2. Enable guest sessions
 
+The Pages workflow enables anonymous sign-ins automatically. For manual setup, enable anonymous sign-ins under Supabase Authentication. Keep the evidence bucket private. No email, OTP or inspector enrollment is needed.
 
-
-```sql
-
-insert into public.qa_inspectors (email, display_name)
-
-values ('inspector@example.com', 'Inspector Name')
-
-on conflict (email) do update
-
-set display_name = excluded.display_name, active = true;
-
-```
-
-
-
-To revoke an inspector:
-
-
-
-```sql
-
-update public.qa_inspectors
-
-set active = false
-
-where email = 'inspector@example.com';
-
-```
-
-
-
-An existing signed-in session loses database and Storage access on its next request. A previously issued photo URL can remain usable for at most 10 minutes. Signed URLs should be treated as temporary access links. [Supabase private Storage documentation](https://supabase.com/docs/guides/storage/serving/downloads).
-
-
-
-## 2. Enable email sign-in
-
-
-
-In Authentication settings:
-
-
-
-1. Enable the Email provider, email confirmation, and new user registration. Unlisted users can verify their own email but cannot read or modify this workspace.
-
-2. Set the Authentication Site URL and an allowed redirect URL to `https://khuongnguyen99.github.io/DCS-QA-Report/`. The app accepts the default email sign-in links. If your SMTP setup permits template editing and you prefer codes, optionally set **Confirm signup** and **Magic Link** email templates to show `{{ .Token }}`. For example:
-
-
-
-   ```html
-
-   <h2>DCS inspection sign-in</h2>
-
-   <p>Enter this code in the inspection app:</p>
-
-   <p style="font-size:28px;font-weight:bold">{{ .Token }}</p>
-
-   <p>If you did not request this code, ignore this email.</p>
-
-   ```
-
-
-
-3. Configure a custom SMTP provider for inspector email delivery. Supabase's built-in mail service only sends to addresses belonging to the Supabase project team and has restrictive rate limits. An allowlist entry in `qa_inspectors` does not make that address a Supabase project-team member. [SMTP setup](https://supabase.com/docs/guides/auth/auth-smtp).
-
-4. Test both a new and returning inspector. The app automatically reads the authenticated session after following a sign-in link. It also accepts numeric codes with `verifyOtp({ type: 'email' })` when a code is included. [Email templates](https://supabase.com/docs/guides/auth/auth-email-templates), [email OTP flow](https://supabase.com/docs/guides/auth/auth-email-passwordless).
-
-
-
-The app accepts 6–10 digit OTP codes. Keep Supabase's configured OTP length in that range. Do not put SMTP credentials or a Supabase secret/service-role key in the app or repository.
-
-
+Guest IDs belong to browser sessions. Clearing site data creates a new identity. Existing named users retain their historical attribution and administrator privileges remain restricted to the administrator list. Removing an email from that list does not block a new guest session.
 
 ## 3. Connect the static app
 
@@ -136,7 +66,7 @@ All inspectors must use the same project URL. With no configuration, the app can
 
 
 
-Sign in with two allowlisted accounts on separate devices. Use a test inspection photo, then remove it after the checks:
+Open the app in two independent browser profiles. Use a test inspection photo and remove it after the checks.
 
 
 
@@ -148,13 +78,13 @@ Sign in with two allowlisted accounts on separate devices. Use a test inspection
 
 4. Remove evidence as its photographer or the administrator. Confirm the device and its parent terminal reopen on both devices. Another inspector cannot delete someone else's photo.
 
-5. Sign in with an email absent from the allowlist. Access must be denied. Test the public Storage URL for a real photo in a signed-out browser; it must not return the image. A time-limited signed URL is a different, intentionally authorized link.
+5. Verify each browser receives a distinct guest ID and neither has administrator access.
 
-6. Revoke a test inspector with the SQL above. Confirm the next refresh and new photo requests fail, then restore their allowlist entry if appropriate.
+6. Approve a test revision. Verify that its guest sign-off is preserved and both browsers see a locked revision.
 
 
 
-Run `npm test` for adapter and executable PostgreSQL-compatible PGlite migration tests. These use minimal Auth/Storage stubs to verify preservation of legacy evidence, two-skid isolation, independent revisions, immutable approval snapshots, locked-write rejection, stale-revision rejection, comment removal permissions, unnamed/invalid write rejection, old RPC privilege revocation, nonmember access denial, completion dependencies, deletion reopening, and safe schema reruns. That local check does not replace hosted Auth, SMTP, Storage upload, Realtime, or two-device verification.
+Run `npm test` for adapter and executable PostgreSQL-compatible PGlite migration tests. These use minimal Auth/Storage stubs to verify preservation of legacy evidence, two-skid isolation, independent revisions, immutable approval snapshots, locked-write rejection, stale-revision rejection, comment removal permissions, unnamed/invalid write rejection, old RPC privilege revocation, nonmember access denial, completion dependencies, deletion reopening, and safe schema reruns. That local check does not replace hosted Auth, Storage upload, Realtime, or two-device verification.
 
 
 

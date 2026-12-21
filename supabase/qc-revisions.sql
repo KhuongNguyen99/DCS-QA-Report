@@ -192,10 +192,56 @@ returns jsonb language sql stable security definer set search_path = '' as $$
   from public.qa_walkdowns where id = p_walkdown_id;
 $$;
 
+-- Supabase issues a unique authenticated user ID to each browser. Only trust
+-- the signed top-level guest claim, never user-supplied profile metadata.
+create or replace function qa_private.is_guest()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null and coalesce(
+    nullif(current_setting('request.jwt.claims', true), '')::jsonb -> 'is_anonymous' = 'true'::jsonb, false);
+$$;
+revoke all on function qa_private.is_guest() from public, anon, authenticated;
+
+create or replace function qa_private.is_inspector()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select qa_private.is_guest() or exists (
+    select 1 from public.qa_inspectors i join auth.users u on lower(u.email) = i.email
+    where u.id = auth.uid() and u.email_confirmed_at is not null and i.active
+  );
+$$;
+
 create or replace function qa_private.current_inspector()
 returns jsonb language sql stable security definer set search_path = '' as $$
-  select jsonb_build_object('id', u.id, 'email', u.email, 'name', i.display_name, 'isAdmin', i.is_admin)
-  from auth.users u join public.qa_inspectors i on i.email = lower(u.email) where u.id = auth.uid();
+  select case when qa_private.is_guest() then
+    jsonb_build_object('id', auth.uid(), 'email', '', 'name', 'Guest ' || left(auth.uid()::text, 8), 'isAdmin', false)
+  else (
+    select jsonb_build_object('id', u.id, 'email', u.email, 'name', i.display_name, 'isAdmin', i.is_admin)
+    from auth.users u join public.qa_inspectors i on i.email = lower(u.email) where u.id = auth.uid()
+  ) end;
+$$;
+
+create or replace function public.qa_list_walkdowns()
+returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  perform qa_private.require_inspector();
+  return jsonb_build_object(
+    'inspector', qa_private.current_inspector(),
+    'walkdowns', coalesce((select jsonb_agg(qa_private.walkdown_info(w.id) order by w.updated_at desc, w.skid_name, w.id) from public.qa_walkdowns w), '[]'::jsonb)
+  );
+end;
+$$;
+
+create or replace function public.qa_add_comment(p_walkdown_id uuid, p_record_key text, p_text text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare author text; added public.qa_comments%rowtype;
+begin
+  perform qa_private.require_walkdown(p_walkdown_id, true);
+  if p_record_key is distinct from 'walkdown:general' and not exists (select 1 from public.qa_targets where key = p_record_key) then raise exception 'Unknown comment scope.'; end if;
+  author := qa_private.current_inspector() ->> 'name';
+  insert into public.qa_comments(walkdown_id, record_key, text, created_by, author_name)
+  values(p_walkdown_id, nullif(p_record_key, 'walkdown:general'), trim(p_text), auth.uid(), author) returning * into added;
+  if p_record_key <> 'walkdown:general' then perform qa_private.touch_record(p_walkdown_id, p_record_key, false); end if;
+  return to_jsonb(added);
+end;
 $$;
 
 -- Functional-test storage is an optional extension. Keep its state hook when
@@ -305,8 +351,11 @@ begin
     and not exists (select 1 from storage.objects o where o.bucket_id = 'qa-evidence' and o.name = p.path)) then
     raise exception 'An evidence image is missing from storage. Restore or remove it before approving.';
   end if;
-  select i.display_name, i.job_title into approver, approver_title
-    from public.qa_inspectors i join auth.users u on i.email = lower(u.email) where u.id = auth.uid();
+  approver := qa_private.current_inspector() ->> 'name';
+  if not qa_private.is_guest() then
+    select i.job_title into approver_title
+      from public.qa_inspectors i join auth.users u on i.email = lower(u.email) where u.id = auth.uid();
+  end if;
   -- In-flight reservations are not approved evidence. Cancel them atomically so
   -- a late upload/finalization cannot enter a subsequent revision unnoticed.
   update public.qa_photos set deleted_at = clock_timestamp(), deleted_by = auth.uid()

@@ -566,3 +566,28 @@ test("Skid 1 resets its report numbering while retaining approved revisions and 
   assert.deepEqual(next.photos, closed.photos);
   assert.equal((await h.state(other.id)).project.revisionNumberBase, 1);
 });
+
+test("guests share the workspace without admin rights and close under their own ID", async t => {
+  const h = await database(t);
+  const report = await h.rpc("qa_create_walkdown", "Existing skid");
+  const guest = crypto.randomUUID();
+  await h.db.exec("reset role");
+  await h.db.exec(migration);
+  await h.db.query("insert into auth.users(id) values ($1)", [guest]);
+  await h.user(guest);
+  await h.db.exec(`set request.jwt.claims = '{"is_anonymous":true}'`);
+  const listing = await h.rpc("qa_list_walkdowns");
+  assert.equal(listing.inspector.id, guest);
+  assert.equal(listing.inspector.isAdmin, false);
+  assert.ok(listing.walkdowns.some(w => w.id === report.id));
+  await assert.rejects(h.rpc("qa_add_comment", report.id, "walkdown:general", "Draft", 1), /Checked by/);
+  await h.rpc("qa_set_checked_by", report.id, "Field checker", 1, null);
+  const comment = await h.rpc("qa_add_comment", report.id, "walkdown:general", "Draft", 1);
+  assert.equal(comment.author_name, listing.inspector.name);
+  await inspectionPhoto(h, report.id, "device:V-3541", 1, guest);
+  const state = await h.state(report.id);
+  const closed = await h.rpc("qa_approve_revision", report.id, 1, state.project.contentVersion);
+  assert.equal(closed.project.closedByName, "Guest " + guest.slice(0, 8));
+  assert.equal(closed.project.closedBy, guest);
+  await assert.rejects(h.rpc("qa_add_comment", report.id, "walkdown:general", "Late", 1), /approved and closed/);
+});

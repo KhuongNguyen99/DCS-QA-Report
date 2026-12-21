@@ -149,12 +149,10 @@ function App() {
   const [skidDialog, setSkidDialog] = useState(null);
   const skidEditScope = useRef(null);
   const [pending, setPending] = useState(0);
-  const [session, setSession] = useState(null);
   const [checking, setChecking] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [authOpen, setAuthOpen] = useState(false);
   const [record, setRecord] = useState(null);
   const [drafts, setDrafts] = useState({});
   const [testDraftDirty, setTestDraftDirty] = useState(false);
@@ -191,9 +189,9 @@ function App() {
     () => selectedId && workspaceBackend?.forWalkdown(selectedId),
     [workspaceBackend, selectedId],
   );
-  const signedIn = Boolean(workspace.inspector);
+  const workspaceReady = Boolean(workspace.inspector);
   const activeBackend = useRef(null);
-  activeBackend.current = signedIn ? backend : null;
+  activeBackend.current = workspaceReady ? backend : null;
   const inspector = workspace.inspector || state.inspector;
   const selectedSkid = workspace.walkdowns.find(
     (item) => item.id === selectedId,
@@ -233,6 +231,8 @@ function App() {
   const loadWorkspace = useCallback(async () => {
     if (!workspaceBackend) return;
     const version = ++workspaceRequest.current;
+    await workspaceBackend.connect();
+    if (workspaceRequest.current !== version) return;
     const loaded = await workspaceBackend.listWalkdowns();
     if (workspaceRequest.current !== version) return;
     setWorkspace(loaded);
@@ -307,7 +307,6 @@ function App() {
     setSelectedId(remembered);
     setWorkspace({ inspector: null, walkdowns: [] });
     setState(EMPTY);
-    setSession(null);
     setRecord(null);
     setCamera(null);
     setBulkUpload(null);
@@ -316,13 +315,7 @@ function App() {
       setChecking(false);
       return;
     }
-    workspaceBackend
-      .getSession()
-      .then(async (value) => {
-        if (disposed) return;
-        setSession(value);
-        if (value?.user) await loadWorkspace();
-      })
+    loadWorkspace()
       .catch((e) => {
         if (!disposed) setError(e.message);
       })
@@ -341,17 +334,16 @@ function App() {
     setState(EMPTY);
     setManualEntry(false);
     setBulkUpload(null);
-    if (signedIn && backend) refresh().catch(() => {});
-  }, [backend, signedIn, refresh]);
+    if (workspaceReady && backend) refresh().catch(() => {});
+  }, [backend, workspaceReady, refresh]);
 
   useEffect(() => {
-    if (!workspaceBackend || !signedIn) return;
+    if (!workspaceBackend || !workspaceReady) return;
     let active = true;
     const unsubscribe = workspaceBackend.subscribeWalkdowns(async () => {
       try {
         const currentSession = await workspaceBackend.getSession();
         if (!active) return;
-        setSession(currentSession);
         if (!currentSession?.user) {
           ++request.current;
           ++workspaceRequest.current;
@@ -372,10 +364,10 @@ function App() {
       active = false;
       unsubscribe();
     };
-  }, [workspaceBackend, signedIn, loadWorkspace]);
+  }, [workspaceBackend, workspaceReady, loadWorkspace]);
 
   useEffect(() => {
-    if (!signedIn || !backend) return;
+    if (!workspaceReady || !backend) return;
     const reload = () => {
       if (document.visibilityState === "visible") refresh().catch(() => {});
     };
@@ -389,7 +381,7 @@ function App() {
       window.removeEventListener("focus", reload);
       window.removeEventListener("online", reload);
     };
-  }, [backend, signedIn, refresh]);
+  }, [backend, workspaceReady, refresh]);
 
   useEffect(() => {
     if (!notice) return;
@@ -451,28 +443,6 @@ function App() {
     if (saved.id === selectedId) await refresh();
     setNotice(skidDialog === "new" ? "Skid report created" : "Skid name saved");
   }
-  async function signOut() {
-    if (testDraftDirty) {
-      setError("Save or discard your test run changes before signing out.");
-      navigate("tests");
-      return;
-    }
-    try {
-      await workspaceBackend.signOut();
-      ++request.current;
-      ++workspaceRequest.current;
-      setSession(null);
-      setWorkspace({ inspector: null, walkdowns: [] });
-      setState(EMPTY);
-      setRecord(null);
-      setCamera(null);
-      setBulkUpload(null);
-      setDrafts({});
-      setNotice("Signed out. Shared evidence is retained.");
-    } catch (e) {
-      setError(e.message);
-    }
-  }
   async function mutate(operation, message = "Saved to the shared workspace") {
     if (!connected)
       throw new Error(
@@ -512,9 +482,15 @@ function App() {
     if (!readyToDocument()) return;
     setCamera({ target, terminal, backend: writeBackend, revision: reportRevision });
   }
+  function retryConnection() {
+    if (!workspaceBackend) return navigate("workspace");
+    setChecking(true);
+    setError("");
+    loadWorkspace().catch(e => setError(e.message)).finally(() => setChecking(false));
+  }
   function readyToDocument() {
     if (editable) return true;
-    if (!signedIn) setAuthOpen(true);
+    if (!workspaceReady) retryConnection();
     else if (checkerRequired) {
       setError("Save Checked by before entering inspection or test data.");
       document.getElementById("checked-by-name")?.focus();
@@ -806,16 +782,14 @@ function App() {
         <div className="sidebar-bottom">
           <div className="shared-indicator">
             <Icon name="cloud" />
-            <span>{signedIn ? "Shared workspace" : "Workspace preview"}</span>
+            <span>{workspaceReady ? "Shared workspace" : "Workspace preview"}</span>
           </div>
           <button
             className="inspector-chip"
-            onClick={() =>
-              signedIn ? navigate("workspace") : setAuthOpen(true)
-            }
+            onClick={() => navigate("workspace")}
           >
             <span className="avatar">
-              {signedIn ? (
+              {workspaceReady ? (
                 (inspector.name || inspector.email || "Q")
                   .slice(0, 1)
                   .toUpperCase()
@@ -825,11 +799,11 @@ function App() {
             </span>
             <span>
               <strong>
-                {signedIn
+                {workspaceReady
                   ? inspector.name || inspector.email.split("@")[0]
-                  : "Inspector sign-in"}
+                  : "Workspace"}
               </strong>
-              <small>{signedIn ? inspector.email : "Connect to begin"}</small>
+              <small>{workspaceReady ? inspector.email || "Public workspace" : "Connection settings"}</small>
             </span>
             <Icon name="arrow" size={15} />
           </button>
@@ -844,7 +818,7 @@ function App() {
             <span>450K SKID X7</span>
           </div>
           <div className="topbar-actions">
-            <span className={`sync-label ${signedIn ? "online" : ""}`}>
+            <span className={`sync-label ${workspaceReady ? "online" : ""}`}>
               <span />
               {checking
                 ? "Connecting…"
@@ -854,11 +828,11 @@ function App() {
                     ? "Saving…"
                     : testDraftDirty
                       ? "Unsaved test changes"
-                      : signedIn
+                      : workspaceReady
                         ? "All changes shared"
-                        : "Not signed in"}
+                        : "Disconnected"}
             </span>
-            {signedIn ? (
+            {workspaceReady ? (
               <button
                 className="icon-button"
                 aria-label="Refresh shared inspection"
@@ -875,9 +849,10 @@ function App() {
             ) : (
               <button
                 className="small-button"
-                onClick={() => setAuthOpen(true)}
+                disabled={checking}
+                onClick={retryConnection}
               >
-                Sign in
+                {checking ? "Connecting…" : "Retry"}
               </button>
             )}
           </div>
@@ -946,35 +921,20 @@ function App() {
               </button>
             </div>
           )}
-          {!signedIn && !checking && view !== "workspace" && (
+          {!workspaceReady && !checking && view !== "workspace" && (
             <div className="message preview-message">
               <Icon name="cloud" />
               <div>
-                <strong>
-                  {session?.user
-                    ? "Finish connecting your inspector account"
-                    : "You’re viewing the project layout"}
-                </strong>
-                <p>
-                  {session?.user
-                    ? "Your account is signed in, but the shared inspection could not be loaded. Check your inspector access or retry."
-                    : "Sign in to document a skid."}
-                </p>
+                <strong>Workspace unavailable</strong>
+                <p>Check your connection or open Workspace to review the project settings.</p>
               </div>
-              <button
-                className="small-button"
-                onClick={() =>
-                  session?.user
-                    ? loadWorkspace().catch((e) => setError(e.message))
-                    : setAuthOpen(true)
-                }
-              >
-                {session?.user ? "Retry" : "Sign in"}
+              <button className="small-button" onClick={retryConnection}>
+                Retry
               </button>
             </div>
           )}
 
-          {signedIn && (
+          {workspaceReady && (
             <section
               className="skid-picker card"
               aria-label="Skid report selection"
@@ -1033,7 +993,7 @@ function App() {
             </div>
           )}
 
-          {signedIn && !connected && view !== "workspace" && (
+          {workspaceReady && !connected && view !== "workspace" && (
             <section className="card skid-empty">
               <Icon name="report" size={32} />
               <h2>
@@ -1073,7 +1033,7 @@ function App() {
             </section>
           )}
 
-          {(connected || !signedIn) && view === "layout" && !group && (
+          {(connected || !workspaceReady) && view === "layout" && !group && (
             <>
               <section className="stats-strip" aria-label="Inspection progress">
                 <Stat
@@ -1241,7 +1201,7 @@ function App() {
             </>
           )}
 
-          {(connected || !signedIn) && view === "layout" && group && (
+          {(connected || !workspaceReady) && view === "layout" && group && (
             <>
               <button
                 className="text-button back-link"
@@ -1338,7 +1298,7 @@ function App() {
             </>
           )}
 
-          {(connected || !signedIn) && view === "devices" && (
+          {(connected || !workspaceReady) && view === "devices" && (
             <OverviewTable
               schedule={schedule}
               state={state}
@@ -1383,14 +1343,13 @@ function App() {
               onDirtyChange={setTestDraftDirty}
             />
           </div>}
-          {!signedIn && view === "tests" && <section className="card test-empty">
+          {!workspaceReady && view === "tests" && <section className="card test-empty">
             <Icon name="equipment" size={36} />
             <h2>PRONETA I/O test reports</h2>
-            <p>Sign in and choose a skid to import CSV results, event logs, and parameter files. Review devices and aligned graphs, then approve the revision to export.</p>
-            <button type="button" className="button primary" onClick={() => setAuthOpen(true)}>Sign in to import</button>
+            <p>Connect to the shared workspace and choose a skid to import test results.</p>
           </section>}
 
-          {(connected || !signedIn) && view === "report" && (
+          {(connected || !workspaceReady) && view === "report" && (
             <>
               <section className="report-hero card">
                 <div className="report-emblem">
@@ -1551,22 +1510,18 @@ function App() {
 
           {view === "workspace" && (
             <Workspace
-              backend={workspaceBackend}
-              connected={signedIn}
+              connected={workspaceReady}
               state={{ ...state, inspector }}
-              session={session}
               config={config}
               setConfig={setConfig}
               lastSync={lastSync}
-              onSignIn={() => setAuthOpen(true)}
-              onSignOut={signOut}
               hasDraftTests={testDraftDirty}
             />
           )}
           <footer className="app-footer">
             <span>Jeevy Fabrication · DCS Field QC</span>
             <span>
-              {connected ? "Private shared workspace" : "Project preview"}
+              {connected ? "Public shared workspace" : "Project preview"}
               <i>·</i>Revision {displayedRevision}
               {connected && <> · {state.project.skidName}</>}
             </span>
@@ -1578,20 +1533,6 @@ function App() {
           <Icon name="check" size={18} />
           {notice}
         </div>
-      )}
-      {authOpen && (
-        <AuthDialog
-          backend={workspaceBackend}
-          config={config}
-          setConfig={setConfig}
-          onClose={() => setAuthOpen(false)}
-          onVerified={async (value) => {
-            setSession(value);
-            await loadWorkspace();
-            setAuthOpen(false);
-            setNotice("Connected. Select a skid report or create one.");
-          }}
-        />
       )}
       {skidDialog && (
         <SkidDialog
@@ -1672,7 +1613,6 @@ function App() {
               mutate(() => writeBackend.deletePhoto(photo.id), "Photo removed")
             }
             onReorder={(ordered, expected, revision) => reorderInspectionPhotos(record.key, ordered, expected, revision)}
-            onSignIn={() => setAuthOpen(true)}
           />
         </Modal>
       )}
@@ -2027,7 +1967,6 @@ function RecordPanel({
   onDeleteComment,
   onComplete,
   onDelete,
-  onSignIn,
   onReorder,
 }) {
   const [busy, setBusy] = useState("");
@@ -2087,10 +2026,7 @@ function RecordPanel({
       </div>
       {!connected && (
         <div className="inline-notice">
-          Sign in to capture shared inspection evidence.
-          <button className="text-button" onClick={onSignIn}>
-            Sign in
-          </button>
+          Connect to the workspace and choose a skid to capture evidence.
         </div>
       )}
       {connected && readOnly && (
@@ -2215,111 +2151,6 @@ function RecordPanel({
   );
 }
 
-function AuthDialog({ backend, config, setConfig, onClose, onVerified }) {
-  const [email, setEmail] = useState("");
-  const [code, setCode] = useState("");
-  const [sent, setSent] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function submit(e) {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      if (!backend)
-        throw new Error("Configure the shared workspace before signing in.");
-      if (!sent) {
-        await backend.requestCode(email);
-        setSent(true);
-      } else {
-        const value = await backend.verifyCode(email, code);
-        await onVerified(value);
-      }
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Modal title="Inspector sign-in" onClose={onClose} className="auth-dialog">
-      <form className="auth-form" onSubmit={submit}>
-        <label>
-          Email address
-          <input
-            autoComplete="email"
-            type="email"
-            required
-            value={email}
-            disabled={sent || busy}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@jeevyfabrication.com"
-          />
-        </label>
-        {sent && (
-          <label>
-            Verification code (if included)
-            <input
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9]{6,10}"
-              required
-              value={code}
-              onChange={(e) => setCode(e.target.value.trim())}
-              placeholder="Code from your email"
-            />
-          </label>
-        )}
-        {error && (
-          <p className="field-error" role="alert">
-            {error}
-          </p>
-        )}
-        {sent && (
-          <p className="help-text">
-            Open the sign-in link sent to {email}, or enter its code.
-          </p>
-        )}
-        <button
-          className="button primary full-width"
-          type="submit"
-          disabled={busy || !backend}
-        >
-          {busy ? (
-            <>
-              <span className="spinner" />
-              Connecting…
-            </>
-          ) : sent ? (
-            "Verify code and sign in"
-          ) : (
-            "Email me a sign-in link"
-          )}
-        </button>
-        {sent && (
-          <button
-            className="text-button"
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setSent(false);
-              setCode("");
-              setError("");
-            }}
-          >
-            Use another email or resend sign-in email
-          </button>
-        )}
-      </form>
-      <p className="auth-footer">
-        <Icon name="info" size={15} />
-        Approved inspectors only.
-      </p>
-      {!backend && <ConfigForm config={config} onSave={setConfig} />}
-    </Modal>
-  );
-}
-
 function ConfigForm({ config, onSave }) {
   const [url, setUrl] = useState(config.url || "");
   const [key, setKey] = useState(config.key || "");
@@ -2376,22 +2207,18 @@ function ConfigForm({ config, onSave }) {
 }
 
 function Workspace({
-  backend,
   connected,
   state,
-  session,
   config,
   setConfig,
   lastSync,
-  onSignIn,
-  onSignOut,
   hasDraftTests = false,
 }) {
   return (
     <div className="workspace-settings">
       <section className="card settings-card">
         <div className="card-heading">
-          <h2>Inspector account</h2>
+          <h2>Public workspace</h2>
           <Status
             value={connected ? "complete" : "not-started"}
             connected={connected}
@@ -2406,28 +2233,13 @@ function Workspace({
               <h3>
                 {connected
                   ? state.inspector.name || state.inspector.email
-                  : "Sign in to your team’s workspace"}
+                  : "Disconnected"}
               </h3>
-              <p>
-                {connected
-                  ? state.inspector.email
-                  : "Photos and comments are stored privately and shared with approved inspectors."}
-              </p>
+              <p>Anyone with the link can view reports, edit drafts and approve revisions.</p>
               {connected && <small>Last synced {date(lastSync)}</small>}
             </div>
           </div>
-          <button
-            className="button secondary"
-            disabled={hasDraftTests}
-            onClick={connected || session?.user ? onSignOut : onSignIn}
-          >
-            <Icon
-              name={connected || session?.user ? "logout" : "user"}
-              size={17}
-            />
-            {connected || session?.user ? "Sign out" : "Inspector sign-in"}
-          </button>
-          {hasDraftTests && <p className="help-text">Save or discard your changes in Test reports before signing out or changing the connection.</p>}
+          {hasDraftTests && <p className="help-text">Save or discard your changes in Test reports before changing the connection.</p>}
         </div>
       </section>
       <section className="card settings-card">

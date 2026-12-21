@@ -124,3 +124,14 @@ await query(`
   set revision_number_base = 243
   where lower(skid_name) = 'skid 1' and revision = 243 and revision_number_base = 1;
 `);
+
+// Guest access still uses authenticated sessions for ownership and RLS.
+const authConfig = await fetch(endpoint.replace("/database/query", "/config/auth"), {
+  method: "PATCH",
+  headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+  body: JSON.stringify({ external_anonymous_users_enabled: true }),
+  signal: AbortSignal.timeout(30_000),
+});
+if (!authConfig.ok || (await authConfig.json()).external_anonymous_users_enabled !== true) {
+  throw new Error(`Cannot enable guest sessions (HTTP ${authConfig.status}). Check Auth write access for the deployment token.`);
+}
