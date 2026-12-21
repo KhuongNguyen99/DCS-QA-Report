@@ -2221,3 +2221,18 @@ test("recovery clears duplicate exclusions with an expanded shared note without 
   assert.match(changed.text(), /Local details differ/);
   assert.deepEqual(changed.stored(), stored);
 });
+
+test("recovery identifies differing local comments and lists the corresponding event", async t => {
+  const run = eventRun();
+  run.devices[0].comment = "Keep me";
+  const old = await setup(t, { runs: [run] });
+  await old.click(old.button("Remove event from PD-EXAMPLE, source row 3"));
+  const latest = structuredClone(run);
+  latest.runVersion++;
+  latest.devices[0].comment = "New note";
+  const h = await setup(t, { runs: [latest] }, { stored: old.stored() });
+  await h.click(h.button("Preview event merge"));
+  assert.match(h.text(), /local: Keep me, shared: New note/);
+  assert.match(h.text(), /Event review: Remove PD-EXAMPLE/);
+  assert.equal(h.button("Save merged test run"), undefined);
+});

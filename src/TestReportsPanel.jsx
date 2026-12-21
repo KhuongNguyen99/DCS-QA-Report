@@ -535,16 +535,50 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
 function previewEventMerge(run, draft) {
   if (sourceHashes(run.sources) !== sourceHashes(draft.sources))
     throw new Error("The source files changed. The local edits have been kept.");
-  if (draft.name !== run.name || draft.software.name !== run.software.name
-    || draft.software.version !== run.software.version || draft.timeZone !== (run.clock.timeZone || UNKNOWN_TIME_ZONE)
-    || (draft.comment && draft.comment !== run.comment)
-    || Object.entries(draft.deviceComments).some(([id, text]) => text && !run.devices.find(d => d.id === id)?.comment?.includes(text))
-    || Object.entries(draft.manualStatuses || {}).some(([id, value]) => value !== (run.devices.find(d => d.id === id)?.manualStatus ?? null))
-    || (draft.graphTools && (draft.graphTools.graphs.length || draft.graphTools.deviceNames.length)
-      && JSON.stringify(draft.graphTools) !== JSON.stringify(run.graphTools)))
-    throw new Error("Local details differ from the shared run. Review both versions before merging event edits.");
+  const differences = [];
+  const compare = (field, local, shared) => {
+    if (local !== shared) differences.push(field + " (local: " + (local || "empty") + ", shared: " + (shared || "empty") + ")");
+  };
+  compare("Test run", draft.name, run.name);
+  compare("Software", draft.software.name, run.software.name);
+  compare("Version", draft.software.version, run.software.version);
+  compare("Time zone", draft.timeZone, run.clock.timeZone || UNKNOWN_TIME_ZONE);
+  if (draft.comment) compare("Comment", draft.comment, run.comment);
+  for (const [id, text] of Object.entries(draft.deviceComments)) {
+    const shared = run.devices.find(d => d.id === id)?.comment;
+    if (text && !shared?.includes(text)) compare(id + " comment", text, shared);
+  }
+  for (const [id, value] of Object.entries(draft.manualStatuses || {}))
+    compare(id + " result", value, run.devices.find(d => d.id === id)?.manualStatus ?? null);
+  const canonical = value => JSON.stringify(value, (_, item) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
   const data = applyTestEventEdits(run, draft.eventEdits);
-  let pending = 0;
+  const additions = [];
+  if (draft.graphTools && (draft.graphTools.graphs.length || draft.graphTools.deviceNames.length)) {
+    const tools = data.graphTools ??= emptyGraphTools();
+    for (const alias of draft.graphTools.deviceNames) {
+      const existing = tools.deviceNames.find(item => item.deviceId === alias.deviceId);
+      if (existing) compare(alias.deviceId, alias.name, existing.name);
+      else { tools.deviceNames.push(alias); additions.push(alias.deviceId + " display name: " + alias.name); }
+    }
+    for (const graph of draft.graphTools.graphs) {
+      const { deviceId, graphKey } = graph;
+      let shared = tools.graphs.find(g => g.deviceId === deviceId && g.graphKey === graphKey);
+      if (!shared) {
+        shared = { deviceId, graphKey, measurements: [] };
+        tools.graphs.push(shared);
+      }
+      for (const key of ["style", "name"]) if (graph[key] && graph[key] !== shared[key]) {
+        if (shared[key]) compare(deviceId + " graph " + key, graph[key], shared[key]);
+        else { shared[key] = graph[key]; additions.push(deviceId + " graph " + key + ": " + graph[key]); }
+      }
+      if (draft.runVersion && graph.measurements.length && canonical(graph.measurements) !== canonical(shared.measurements))
+        differences.push(deviceId + " calculations: " + graph.measurements.map(m => m.name).join(", "));
+    }
+    assertGraphTools(tools);
+  }
+  let pending = additions.length;
   const changes = draft.eventEdits.map(edit => {
     const channel = run.devices.find(d => d.id === edit.deviceId).channels.find(c => c.id === edit.channelId);
     const series = channel.series[edit.seriesIndex];
@@ -556,6 +590,9 @@ function previewEventMerge(run, draft) {
     return (saved ? "Already saved · " : "") + (edit.excluded ? "Remove " : "Restore ") + series.name + " · source row " + point.sourceRow
       + " · " + point.time + " · " + point.rawValue;
   });
+  changes.push(...additions);
+  if (differences.length)
+    throw new Error("Local details differ from the shared run. " + differences.join(" · ") + ". Event review: " + changes.join(" / "));
   let calculationCount = 0;
   for (const graph of run.graphTools?.graphs || []) for (const measurement of graph.measurements || []) {
     const before = resolveGraphMeasurement(run, measurement);
