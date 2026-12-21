@@ -995,3 +995,31 @@ test("all excluded rows produce empty active charts while exclusion cannot hide 
     [point(20000, 4, { excluded: true }), point(10000, 5, { excluded: true })],
   ]) assert.throws(() => buildTestChart({ points }, clock, { timeRange: timeRange(30000, 40000) }), /ordered by time/);
 });
+
+test("V- positioners start at the logged from-current and change at the first event", () => {
+  for (const name of ["V-3511-POS", "V-3511_POS", "V-1001-Y-POS", "V-3501"]) {
+    const series = { name, kind: "analog", unit: "mA", points: [
+      point(10000, 4, { previousValue: 12.6, previousUnit: "mA" }), point(20000, 8),
+    ] };
+    const chart = buildTestChart(series, clock);
+    assert.equal(chart.initialLabel, "Initial value 12.6 mA");
+    assert.equal(chart.leading.from.y, yFor(chart, 12.6));
+    assert.deepEqual(chart.connections[0], {
+      from: { x: chart.points[0].x, y: yFor(chart, 12.6) },
+      to: { x: chart.points[0].x, y: chart.points[0].y },
+    });
+    assert.deepEqual(chart.points.map(p => p.value), [4, 8]);
+    assert.equal(buildTestChart(series, clock, { timeRange: timeRange(12000, 19000) }).initialState, null);
+  }
+});
+
+test("positioner initial current respects retained events, units, zero and scale", () => {
+  const chart = extra => buildTestChart({ name: "V-3511-POS", kind: "analog", unit: "mA",
+    points: [point(5000, 4, { excluded: true }), point(10000, 9.25, extra)] }, clock);
+  for (const extra of [{}, { previousValue: 4, previousValid: false }, { previousValue: 4, previousUnit: "V" }]) {
+    assert.equal(chart(extra).initialState, 9.25);
+  }
+  assert.equal(chart({ previousValue: 0 }).initialState, 0);
+  assert.ok(chart({ previousValue: 27 }).domain.max > 27);
+  assert.equal(chart({ valid: false }).initialState, null);
+});

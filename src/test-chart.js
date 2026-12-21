@@ -185,6 +185,14 @@ export function buildTestChart(series, clock, {
   // undated retained event leaves the earlier state unknown instead.
   const feedbackInitialPoint = feedback && series.kind === "analog" && ["v", "mv"].includes(unit)
     ? sequence[0] : null;
+  // PRONETA records "from X to Y". The first retained change supplies
+  // the positioner's starting current without adding a synthetic event.
+  const positioner = series.kind === "analog" && unit === "ma"
+    && /^V-/i.test(signalName) && !feedback ? sequence[0] : null;
+  const previousUnit = String(positioner?.previousUnit || "").replace(/\s+/g, "").toLowerCase();
+  const initialCurrent = positioner && positioner.previousValid !== false
+    && Number.isFinite(positioner.previousValue) && (!previousUnit || previousUnit === unit)
+    ? positioner.previousValue : positioner?.value;
   const defaultRange = unit === "ma" && /(?:[-_]POS$|^(?:PD|DP)-)/i.test(signalName)
     ? [0, 25] : unit === "°c" ? [20, 30] : null;
   if (series.kind === "digital") {
@@ -196,6 +204,10 @@ export function buildTestChart(series, clock, {
       max = Math.max(max, point.value);
     }
     if (feedbackInitialPoint) { min = Math.min(min, 0); max = Math.max(max, 0); }
+    if (positioner) {
+      min = Math.min(min, initialCurrent);
+      max = Math.max(max, initialCurrent);
+    }
     const margin = min === max ? Math.max(Math.abs(min) * 0.05, 0.1) : (max - min) * 0.08;
     // Keep the standard frame unless a valid observation needs more room.
     if (!defaultRange || min < defaultRange[0]) min -= margin;
@@ -228,10 +240,11 @@ export function buildTestChart(series, clock, {
     if (clipped) connections.push(clipped);
   };
   const digitalInitialPoint = showInitialState && series.kind === "digital" && series.points[0]?.excluded !== true ? sequence[0] : null;
-  const first = feedbackInitialPoint || digitalInitialPoint;
+  const first = feedbackInitialPoint || positioner || digitalInitialPoint;
   let initialState = null;
   if (first && first.timeMs >= startMs) {
     if (feedbackInitialPoint) initialState = 0;
+    else if (positioner) initialState = initialCurrent;
     else if (first.previousValid !== false && (first.previousValue === 0 || first.previousValue === 1))
       initialState = first.previousValue;
   }
@@ -240,7 +253,9 @@ export function buildTestChart(series, clock, {
   const initialTransition = initialCoordinate ? segment(initialCoordinate, coordinate(first)) : null;
   if (initialTransition) connections.push(initialTransition);
   const initialLabel = leading || initialTransition
-    ? feedbackInitialPoint ? `Initial value 0.0 ${unit === "mv" ? "mV" : "V"}` : `Initial state ${initialState}`
+    ? feedbackInitialPoint ? `Initial value 0.0 ${unit === "mv" ? "mV" : "V"}`
+      : positioner ? `Initial value ${formatTestValue(initialState)} mA`
+      : `Initial state ${initialState}`
     : null;
   let previous = null, smoothSpan = [];
   const finishSmoothSpan = () => {
