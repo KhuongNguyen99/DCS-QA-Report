@@ -97,6 +97,7 @@ function Modal({ title, children, onClose, className = "", initialFocus }) {
   return createPortal(
     <dialog
       ref={ref}
+      aria-label={title}
       className={`modal ${className}`}
       onCancel={(event) => {
         event.preventDefault();
@@ -120,19 +121,50 @@ function Modal({ title, children, onClose, className = "", initialFocus }) {
   );
 }
 
-function TestExportDialog({ snapshot, onClose, onExport }) {
+function PdfPreviewDialog({ report, onClose }) {
+  const { blob, project, kind, runName, edited } = report;
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(blob);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [blob]);
+  const draft = project.status === "draft";
+  const title = kind === "tests" ? "Test PDF preview" : "QC PDF preview";
+  return (
+    <Modal title={title} className="pdf-preview" onClose={onClose}>
+      <div className="pdf-preview-info">
+        <div>
+          <strong>{project.skidName} · Revision {revisionNumber(project)}{runName && ` · ${runName}`}</strong>
+          <p>{draft ? "Draft · Pending approval" : "Approved & closed"}
+            {draft && (edited ? " · Includes unsaved test edits" : " · Saved content only")}
+          </p>
+        </div>
+        {url && <a className="button secondary" href={url} target="_blank" rel="noopener noreferrer">
+          Open in new tab
+        </a>}
+      </div>
+      {navigator.pdfViewerEnabled === false
+        ? <p className="pdf-preview-fallback">Your browser cannot display PDFs here. Use Open in new tab to view the PDF.</p>
+        : url && <iframe title={title} src={url} />}
+    </Modal>
+  );
+}
+
+function TestExportDialog({ snapshot, preview, onClose, onExport }) {
   const { project, testRuns } = snapshot;
+  const action = preview ? "Preview" : "Export";
   const [runId, setRunId] = useState(testRuns[0].id);
   const selected = testRuns.find(run => run.id === runId);
   return (
-    <Modal title="Export test PDF" onClose={onClose} className="auth-dialog" initialFocus="#export-test-run">
+    <Modal title={`${action} test PDF`} onClose={onClose} className="auth-dialog" initialFocus="#export-test-run">
       <form className="auth-form test-reports" onSubmit={event => {
         event.preventDefault();
         onExport(runId || null);
       }}>
         <strong>{project.skidName} · Revision {revisionNumber(project)}</strong>
         <label>
-          Test run to export
+          Test run to {action.toLowerCase()}
           <select id="export-test-run" value={runId} onChange={event => setRunId(event.target.value)}>
             {testRuns.map((run, index) =>
               <option key={run.id} value={run.id}>{index + 1}. {run.name}</option>)}
@@ -147,7 +179,7 @@ function TestExportDialog({ snapshot, onClose, onExport }) {
         </p>}
         <div className="test-run-actions">
           <button type="submit" className="button primary">
-            <Icon name="download" size={15} />{selected ? "Export selected run" : "Export all runs"}
+            <Icon name={preview ? "report" : "download"} size={15} />{action} {selected ? "selected run" : "all runs"}
           </button>
           <button type="button" className="button secondary" onClick={onClose}>Cancel</button>
         </div>
@@ -215,6 +247,7 @@ function App() {
   const [filterStatus, setFilterStatus] = useState("");
   const [reporting, setReporting] = useState("");
   const [testExport, setTestExport] = useState(null);
+  const [pdfPreview, setPdfPreview] = useState(null);
   const [lastSync, setLastSync] = useState(null);
   const request = useRef(0);
   const workspaceRequest = useRef(0);
@@ -233,7 +266,10 @@ function App() {
   const activeBackend = useRef(null);
   activeBackend.current = signedIn ? backend : null;
   const inspector = workspace.inspector || state.inspector;
-  useEffect(() => { setTestExport(null); }, [backend, inspector?.id, signedIn]);
+  useEffect(() => {
+    setTestExport(null);
+    setPdfPreview(null);
+  }, [backend, inspector?.id, signedIn]);
   const selectedSkid = workspace.walkdowns.find(
     (item) => item.id === selectedId,
   );
@@ -676,22 +712,29 @@ function App() {
       setPending(count => count - 1);
     }
   }
-  async function exportReport(revision = reportRevision, kind = "qc", runId = null, reviewedSnapshot = null) {
+  async function prepareReport({ revision = reportRevision, kind = "qc", runId = null,
+    preview = false, reviewedSnapshot = null, editedRun = null }) {
     if (!connected || exportingRef.current) return;
     exportingRef.current = true;
-    setReporting("Preparing your report…");
+    setReporting(preview ? "Preparing PDF preview…" : "Preparing your report…");
     setError("");
     try {
-      const snapshot = reviewedSnapshot ?? await backend.loadRevision(revision);
+      // A draft preview uses the displayed content. Approved reports always use the archive.
+      const liveDraft = preview && draftOpen && revision === reportRevision;
+      const snapshot = reviewedSnapshot ?? (liveDraft
+        ? (editedRun ? { ...state, testRuns: [editedRun] } : state)
+        : await backend.loadRevision(revision));
+      if (snapshot.project?.walkdownId !== selectedId || snapshot.project.revision !== revision)
+        throw new Error("This report belongs to a different skid or revision. Refresh and try again.");
       const { createInspectionPdf, approvedReportDate } = await import("./report.js");
-      const generatedAt = approvedReportDate(snapshot);
-      // Choose from the immutable revision, even if the live draft has different runs.
+      const generatedAt = preview && snapshot.project.status === "draft" ? null : approvedReportDate(snapshot);
+      // Keep the picker and the rendered document on the same snapshot.
       const multiple = kind === "tests" && snapshot.testRuns?.length > 1;
       if (multiple && runId === null && !reviewedSnapshot) {
         const ids = snapshot.testRuns.map(run => run.id);
         if (ids.some(id => typeof id !== "string" || !id.trim()) || new Set(ids).size !== ids.length)
-          throw new Error("The closed revision has missing or duplicate test run identifiers.");
-        if (activeBackend.current === backend) setTestExport({ backend, snapshot });
+          throw new Error("The revision has missing or duplicate test run identifiers.");
+        if (activeBackend.current === backend) setTestExport({ backend, inspectorId: inspector.id, snapshot, preview });
         return;
       }
       const runs = kind === "tests" && runId !== null
@@ -700,13 +743,19 @@ function App() {
       const orderScope = testGraphOrderScope(config.url, inspector?.id, snapshot.project.walkdownId, snapshot.project.revision);
       const blob = kind === "tests"
         ? await (await import("./test-report.js")).createTestReportPdf({
-          state: { ...snapshot, testRuns: runs }, runId, backend, onProgress: setReporting,
+          state: { ...snapshot, testRuns: runs }, runId, backend, preview, onProgress: setReporting,
           timeRanges: readTestTimeRanges(rangeScope, runs, timeRangeChanges[rangeScope]),
           graphOrders: readTestGraphOrders(orderScope, runs, graphOrderChanges[orderScope]),
         })
         : await createInspectionPdf({
-          schedule, state: snapshot, backend, onProgress: setReporting,
+          schedule, state: snapshot, backend, preview, onProgress: setReporting,
         });
+      if (activeBackend.current !== backend) return;
+      if (preview) {
+        setPdfPreview({ backend, inspectorId: inspector.id, blob, project: snapshot.project, kind,
+          edited: Boolean(editedRun), runName: kind === "tests" && (runs.length > 1 ? "All runs" : runs[0]?.name) });
+        return;
+      }
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -728,7 +777,11 @@ function App() {
       setReporting("");
     }
   }
-  const exportTestReport = (revision = reportRevision, runId = null) => exportReport(revision, "tests", runId);
+  const exportReport = revision => prepareReport({ revision });
+  const exportTestReport = (revision, runId) => prepareReport({ revision, kind: "tests", runId });
+  const previewReport = revision => prepareReport({ revision, preview: true });
+  const previewTestReport = (revision, runId, editedRun) =>
+    prepareReport({ revision, kind: "tests", runId, editedRun, preview: true });
 
   async function saveTestRun(run, expectedRevision) {
     if (checkerRequired) throw new Error("Save Checked by to resume this test run. Your pending changes are retained.");
@@ -970,19 +1023,33 @@ function App() {
                   Bulk upload photos
                 </button>
               )}
-              {view === "report" && (
+              {view === "report" && <>
+                <button
+                  className="button secondary"
+                  disabled={!connected || (!draftOpen && revisionStatus !== "closed") || pending > 0 || Boolean(reporting)}
+                  onClick={() => previewReport()}
+                >
+                  <Icon name="report" />
+                  Preview PDF
+                </button>
                 <button
                   className="button primary"
                   disabled={!connected || revisionStatus !== "closed" || pending > 0 || Boolean(reporting)}
                   onClick={() => exportReport()}
                 >
                   <Icon name="download" />
-                  {reporting ? "Exporting…" : "Export PDF"}
+                  Export PDF
                 </button>
-              )}
+              </>}
             </div>
           </div>
 
+          {view === "report" && reporting && (
+            <div className="report-progress" role="status">
+              <span className="spinner" />
+              {reporting}
+            </div>
+          )}
           {error && (
             <div className="message error" role="alert">
               <Icon name="info" />
@@ -1432,6 +1499,7 @@ function App() {
               onRemoveSetupPhoto={deleteTestSetupPhoto}
               onReorderSetupPhotos={reorderTestSetupPhotos}
               onExport={(runId) => exportTestReport(reportRevision, runId)}
+              onPreview={(runId, editedRun) => previewTestReport(reportRevision, runId, editedRun)}
               onReview={() => navigate("report")}
               onDirtyChange={setTestDraftDirty}
             />
@@ -1484,11 +1552,18 @@ function App() {
                   onNewRevision={(revision) => changeRevision("new", { revision })}
                   onExport={exportReport}
                   onExportTests={exportTestReport}
+                  onPreview={previewReport}
+                  onPreviewTests={previewTestReport}
                 />
               )}
               {connected && ((state.testRuns?.length || 0) > 0 || testDraftDirty) && <div className="card test-report-link">
                 <div><strong>{state.testRuns?.length || 0} saved test runs in revision {displayedRevision}</strong>
                   <p>{testDraftDirty ? checkerRequired ? "Save Checked by to resume your retained test run changes." : "You have unsaved test run changes. Save or discard them before approval." : "Setup photos, software details, recorded results, parameters, and graphs share this report’s revision lock."}</p></div>
+                {state.testRuns?.length > 0 && <button type="button" className="button secondary"
+                  disabled={pending > 0 || Boolean(reporting) || (!draftOpen && revisionStatus !== "closed")}
+                  onClick={() => previewTestReport()}>
+                  <Icon name="report" size={16} />{testDraftDirty && draftOpen ? "Preview saved test PDF" : "Preview test PDF"}
+                </button>}
                 <button type="button" className="button secondary" onClick={() => navigate("tests")}>Review test reports</button>
               </div>}
               <section className="stats-strip report-stats">
@@ -1593,12 +1668,6 @@ function App() {
                   />
                 </div>
               </section>
-              {reporting && (
-                <div className="report-progress" role="status">
-                  <span className="spinner" />
-                  {reporting}
-                </div>
-              )}
             </>
           )}
 
@@ -1632,13 +1701,18 @@ function App() {
           {notice}
         </div>
       )}
-      {testExport && connected && testExport.backend === backend && (
+      {pdfPreview && connected && signedIn && pdfPreview.backend === backend && pdfPreview.inspectorId === inspector.id && (
+        <PdfPreviewDialog report={pdfPreview} onClose={() => setPdfPreview(null)} />
+      )}
+      {testExport && connected && signedIn && testExport.backend === backend && testExport.inspectorId === inspector.id && (
         <TestExportDialog
           snapshot={testExport.snapshot}
+          preview={testExport.preview}
           onClose={() => setTestExport(null)}
           onExport={runId => {
             setTestExport(null);
-            exportReport(testExport.snapshot.project.revision, "tests", runId, testExport.snapshot);
+            prepareReport({ revision: testExport.snapshot.project.revision, kind: "tests", runId,
+              reviewedSnapshot: testExport.snapshot, preview: testExport.preview });
           }}
         />
       )}

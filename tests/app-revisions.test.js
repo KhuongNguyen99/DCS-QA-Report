@@ -28,12 +28,13 @@ before(async () => {
         if (state.project.status !== 'closed') throw new Error('Only closed revisions can export.');
         return new Date(state.project.closedAt);
       }
-      export async function createInspectionPdf({ state }) {
+      export async function createInspectionPdf({ state, preview }) {
+        if (!preview) approvedReportDate(state);
         window.pdfExports.push(JSON.parse(JSON.stringify(state)));
         return new Blob(['test-pdf'], { type: 'application/pdf' });
       }`,
-    'test-report': `export async function createTestReportPdf({ state, runId, backend, timeRanges, graphOrders }) {
-      if (state.project.status !== 'closed') throw new Error('Only closed revisions can export.');
+    'test-report': `export async function createTestReportPdf({ state, runId, backend, preview, timeRanges, graphOrders }) {
+      if (!preview && state.project.status !== 'closed') throw new Error('Only closed revisions can export.');
       if (typeof backend?.getPhotoUrl !== 'function') throw new Error('Private setup image access must be supplied.');
       window.testPdfExports.push({ state: JSON.parse(JSON.stringify(state)), runId,
         timeRanges: JSON.parse(JSON.stringify(timeRanges || {})), graphOrders: JSON.parse(JSON.stringify(graphOrders || {})) });
@@ -674,6 +675,111 @@ const testRun = () => ({
   software: { name: "Siemens PRONETA Basic", version: "3.9-test" },
   clock: { basis: "source-local", timeZone: "Source clock", startMs: null, endMs: null },
   sources: [], stations: [], devices: [], unassignedChannels: [], warnings: [],
+});
+
+test("QC preview works before Checked by, releases its URL, and keeps approval required", async t => {
+  const h = await setup(t, { checkedByName: null });
+  const revoked = [];
+  h.window.URL.revokeObjectURL = url => revoked.push(url);
+  await h.nav("Report");
+  const original = copy(h.server.state);
+  await h.click(h.button("Preview PDF", h.document.querySelector(".heading-actions")));
+  const modal = h.document.querySelector("dialog.pdf-preview[open]");
+  assert.match(modal.textContent, /Current skid · Revision 7/);
+  assert.match(modal.textContent, /Draft · Pending approval/);
+  assert.equal(modal.querySelector("iframe").src, "blob:report");
+  assert.equal(modal.querySelector("a").href, "blob:report");
+  assert.equal(h.window.pdfExports.at(-1).project.status, "draft");
+  const count = revoked.length;
+  await h.click(h.button("Close dialog", modal));
+  assert.deepEqual(revoked.slice(count), ["blob:report"]);
+  assert.equal(h.currentExport().disabled, true);
+  assert.equal(h.button("Approve & close").disabled, true);
+  assert.equal(h.window.downloads.length, 0);
+  assert.deepEqual(h.server.calls, []);
+  assert.deepEqual(h.server.state, original);
+});
+
+test("QC previews use archived content for the closed current revision and its history", async t => {
+  const h = await setup(t, { closed: true });
+  h.server.state.project.skidName = "Newer live name";
+  await h.notify();
+  await h.nav("Report");
+  for (const [label, name] of [["Preview PDF", "Current skid"], ["Preview revision 6", "Historical skid name"]]) {
+    await h.click(h.button(label));
+    const modal = h.document.querySelector("dialog.pdf-preview");
+    assert.match(modal.textContent, /Approved & closed/);
+    assert.equal(h.window.pdfExports.at(-1).project.skidName, name);
+    await h.click(h.button("Close dialog", modal));
+  }
+  assert.deepEqual(h.server.calls, [7, 6].map(revision => ({ kind: "loadRevision", revision })));
+  assert.equal(h.window.downloads.length, 0);
+  assert.equal(h.currentExport().disabled, false);
+});
+
+test("browsers without an embedded PDF viewer get a manual link and no automatic download", async t => {
+  const h = await setup(t);
+  Object.defineProperty(h.window.navigator, "pdfViewerEnabled", { value: false });
+  await h.nav("Report");
+  await h.click(h.button("Preview PDF"));
+  const modal = h.document.querySelector("dialog.pdf-preview");
+  assert.equal(modal.querySelector("iframe"), null);
+  assert.equal(modal.querySelector("a").target, "_blank");
+  assert.equal(modal.querySelector("a").href, "blob:report");
+  assert.equal(h.window.downloads.length, 0);
+});
+
+test("test preview includes local edits without saving, discarding, or closing the draft", async t => {
+  const h = await setup(t);
+  const run = testRun();
+  h.server.state.testRuns = [run];
+  await h.notify();
+  await h.nav("Test reports");
+  assert.equal(h.button("Export test PDF").disabled, true);
+  const comment = () => h.document.querySelector('[aria-label="Overall test run comment"] textarea');
+  await h.fill(comment(), "Unsaved measurements");
+  await h.click(h.button("Preview test PDF"));
+  const modal = h.document.querySelector("dialog.pdf-preview");
+  assert.match(modal.textContent, /Includes unsaved test edits/);
+  assert.equal(h.window.testPdfExports.at(-1).state.testRuns[0].comment, "Unsaved measurements");
+  await h.click(h.button("Close dialog", modal));
+  assert.equal(comment().value, "Unsaved measurements");
+  assert.equal(h.server.state.testRuns[0].comment, undefined);
+  await h.nav("Report");
+  await h.click(h.button("Preview saved test PDF"));
+  assert.equal(h.window.testPdfExports.at(-1).state.testRuns[0].comment, undefined);
+  assert.equal(h.window.downloads.length, 0);
+  assert.deepEqual(h.server.calls, []);
+});
+
+test("test PDF picker previews saved draft runs or a selected archived run without downloading", async t => {
+  const h = await setup(t);
+  const first = testRun(), second = { ...testRun(), id: "second", name: "Second test" };
+  h.server.state.testRuns = [first, second];
+  h.server.close();
+  h.server.next();
+  h.server.state.testRuns[1].name = "Live retest";
+  await h.notify();
+  await h.nav("Report");
+  for (const [button, value] of [
+    [h.button("Preview test PDF", h.document.querySelector(".test-report-link")), ""],
+    [h.button("Preview test reports revision 7"), second.id],
+  ]) {
+    await h.click(button);
+    const picker = h.document.querySelector("dialog #export-test-run");
+    await h.window.act(async () => {
+      picker.value = value;
+      picker.dispatchEvent(new h.window.Event("change", { bubbles: true }));
+    });
+    await h.click(h.button(value ? "Preview selected run" : "Preview all runs"));
+    const { state, runId } = h.window.testPdfExports.at(-1);
+    assert.equal(runId, value || null);
+    assert.equal(state.project.status, value ? "closed" : "draft");
+    assert.deepEqual(Array.from(state.testRuns, run => run.name), value ? ["Second test"] : ["Valve test", "Live retest"]);
+    await h.click(h.button("Close dialog", h.document.querySelector("dialog.pdf-preview")));
+  }
+  assert.equal(h.window.downloads.length, 0);
+  assert.deepEqual(h.server.calls, [{ kind: "loadRevision", revision: 7 }]);
 });
 
 function graphOrderRun() {

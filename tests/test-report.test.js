@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { inflateSync } from "node:zlib";
 import { createTestReportPdf } from "../src/test-report.js";
+import { createInspectionPdf } from "../src/report.js";
 import { deviceGraphEntries } from "../src/test-graph-order.js";
 import { buildTestChart, deviceChartTimeRange, formatSourceTime } from "../src/test-chart.js";
 import { createPointEndpoint, emptyGraphTools, resolveGraphMeasurement } from "../src/test-graph-tools.js";
@@ -263,6 +264,35 @@ async function withFonts(callback) {
   try { return await callback(requested); }
   finally { globalThis.fetch = original; }
 }
+
+test("QC and test PDF previews mark every draft page and preserve the original approval on closed PDFs", async () => {
+  await withSetupImages(async () => {
+    for (const render of [createInspectionPdf, createTestReportPdf]) {
+      const state = { ...closedState(), records: [], photos: [], comments: [], catalog: [{ key: "fixture", label: "Fixture" }] };
+      const approved = await pdfContent(await render({ state, preview: true }));
+      assert.match(approved.text, /Signed off by: Inspector Example/);
+      assert.match(approved.text, /Approved date: Nov 20, 2026/);
+      assert.doesNotMatch(approved.text, /DRAFT/);
+      assert.match(approved.raw, /D:20261120113000/);
+      state.project.closedAt = null;
+      await assert.rejects(render({ state, preview: true }), /approval date/);
+      state.project.status = "draft";
+      state.project.closedAt = "2026-11-20T11:30:00Z";
+      state.testRuns[0].software.version = "";
+      await assert.rejects(render({ state }), /Approve and close/);
+      const draft = await pdfContent(await render({ state, preview: true }));
+      assert.ok(draft.pages.length > 1);
+      for (const page of draft.pages) assert.match(page, /DRAFT - Pending approval \| Preview:/);
+      assert.match(draft.pages[0], /Signed off by: Pending approval/);
+      assert.doesNotMatch(draft.text, /Approved date:|Approved:|Inspector Example/);
+      assert.doesNotMatch(draft.raw, /Approved QC revision|D:20261120113000/);
+      if (render === createTestReportPdf) assert.match(draft.pages[0], /Version: Pending/);
+      assert.equal(state.testRuns[0].software.version, "");
+      state.project.status = "unsupported";
+      await assert.rejects(render({ state, preview: true }), /Approve and close/);
+    }
+  });
+});
 
 test("test PDF rejects drafts, incomplete approval data, wrong skid, and missing saved runs before fetching assets", async () => {
   const original = globalThis.fetch;

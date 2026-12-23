@@ -65,7 +65,7 @@ export function CheckedByForm({ project, pending = false, onSave, onDirtyChange 
 export default function RevisionPanel({
   project, revisions = [], photoCount, commentCount, completedCount, targetCount,
   testRunCount = 0, setupPhotoCount = 0, pending = false, hasDraftComments = false, hasDraftTests = false,
-  onApprove, onNewRevision, onExport, onExportTests, onSaveCheckedBy,
+  onApprove, onNewRevision, onExport, onExportTests, onPreview, onPreviewTests, onSaveCheckedBy,
 }) {
   const [review, setReview] = useState(null);
   const [busy, setBusy] = useState("");
@@ -137,7 +137,7 @@ export default function RevisionPanel({
         </div>
       ) : (
         <div className="revision-body">
-          <p>Review the saved photos, comments, and test reports, then approve and close this revision to export it.</p>
+          <p>Preview the saved photos, comments, and test reports at any time. Approve and close this revision to export the final PDFs.</p>
           <span className="revision-summary">{photoCount} photos · {commentCount} comments · {completedCount}/{targetCount} items reviewed · {testRunCount} test runs{setupPhotoCount > 0 && ` · ${setupPhotoCount} setup photos`}</span>
           {!review && <button type="button" className="button primary" disabled={blocked || checkerRequired || checkerDirty || hasDraftComments || hasDraftTests} onClick={beginReview}>
             <Icon name="check" size={17} />Approve &amp; close
@@ -182,11 +182,22 @@ export default function RevisionPanel({
                   <small>Checked by: {item.checkedByName || "Not recorded"}</small>
                   <small>Signed off by: {signatory(item)} · {approvedDate(item.closedAt)}</small>
                 </div>
-                <div className="revision-export-actions"><button type="button" className="small-button" disabled={blocked}
+                <div className="revision-export-actions">
+                {onPreview && <button type="button" className="small-button" disabled={blocked}
+                  aria-label={`Preview revision ${revisionNumber(project, item.revision)}${item.revision < project.revisionNumberBase ? ' (previous numbering)' : ''}`}
+                  onClick={() => action(`preview-${item.revision}`, () => onPreview(item.revision))}>
+                  <Icon name="report" size={15} />Preview PDF
+                </button>}
+                <button type="button" className="small-button" disabled={blocked}
                   aria-label={`Export revision ${revisionNumber(project, item.revision)}${item.revision < project.revisionNumberBase ? ' (previous numbering)' : ''}`}
                   onClick={() => action(`export-${item.revision}`, () => onExport(item.revision))}>
                   <Icon name="download" size={15} />{busy === `export-${item.revision}` ? "Exporting…" : "Export PDF"}
                 </button>
+                {item.testRunCount > 0 && onPreviewTests && <button type="button" className="small-button" disabled={blocked}
+                  aria-label={`Preview test reports revision ${revisionNumber(project, item.revision)}${item.revision < project.revisionNumberBase ? ' (previous numbering)' : ''}`}
+                  onClick={() => action(`preview-tests-${item.revision}`, () => onPreviewTests(item.revision))}>
+                  <Icon name="report" size={15} />Preview test PDF
+                </button>}
                 {item.testRunCount > 0 && onExportTests && <button type="button" className="small-button" disabled={blocked}
                   aria-label={`Export test reports revision ${revisionNumber(project, item.revision)}${item.revision < project.revisionNumberBase ? ' (previous numbering)' : ''}`}
                   onClick={() => action(`tests-${item.revision}`, () => onExportTests(item.revision))}>

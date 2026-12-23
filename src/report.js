@@ -97,8 +97,8 @@ function newPage(doc, project, section) {
   return 61;
 }
 
-export function drawReportFooter(doc, project, closedAt, page, count) {
-  const approvedDate = closedAt.toLocaleDateString("en-US", {
+export function drawReportFooter(doc, project, reportAt, page, count) {
+  const date = reportAt.toLocaleDateString("en-US", {
     month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
   });
   doc.setPage(page);
@@ -112,7 +112,8 @@ export function drawReportFooter(doc, project, closedAt, page, count) {
   const lines = doc.splitTextToSize(footer, availableWidth);
   if (lines.length > 2)
     throw new Error("Skid name is too long to fit in the report footer.");
-  doc.text(`Approved date: ${approvedDate}`, PAGE.margin, 599 - lines.length * 11);
+  const dateLabel = project.status === "draft" ? `DRAFT - Pending approval | Preview: ${date}` : `Approved date: ${date}`;
+  doc.text(dateLabel, PAGE.margin, 599 - lines.length * 11);
   lines.forEach((line, index) =>
     doc.text(line, PAGE.margin, 599 - (lines.length - index - 1) * 11),
   );
@@ -121,10 +122,10 @@ export function drawReportFooter(doc, project, closedAt, page, count) {
   doc.text(pageLabel, PAGE.width - PAGE.margin, 599, { align: "right" });
 }
 
-function drawFooters(doc, project, closedAt) {
+function drawFooters(doc, project, reportAt) {
   const count = doc.getNumberOfPages();
   for (let page = 1; page <= count; page += 1) {
-    drawReportFooter(doc, project, closedAt, page, count);
+    drawReportFooter(doc, project, reportAt, page, count);
   }
 }
 
@@ -197,18 +198,25 @@ export function reportSignatories(project) {
   const signedOffBy = name(project?.closedByName);
   return [
     `Checked by: ${name(project?.checkedByName) || "Not recorded"}`,
-    `Signed off by: ${signedOffBy ? [signedOffBy, name(project?.closedByTitle)].filter(Boolean).join(", ") : "Not recorded"}`,
+    project?.status === "draft" ? "Signed off by: Pending approval" :
+      `Signed off by: ${signedOffBy ? [signedOffBy, name(project?.closedByTitle)].filter(Boolean).join(", ") : "Not recorded"}`,
   ];
 }
 
-export function drawCover(doc, project, closedAt, logoImage, label = "QC Report", { revisionBottom = 550, titleOffset = 0 } = {}) {
+export function drawCover(doc, project, reportAt, logoImage, label = "QC Report", { revisionBottom = 550, titleOffset = 0 } = {}) {
   drawPageHeader(doc, project, "Cover");
   doc.addImage(logoImage, "PNG", PAGE.margin, 39.6, 223.2, 74.88);
+  if (project.status === "draft") {
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(158, 70, 10);
+    doc.setFontSize(18);
+    doc.text("DRAFT - Pending approval", PAGE.width - PAGE.margin, 78, { align: "right" });
+  }
   doc.setFont("helvetica", "normal");
   doc.setTextColor(0, 0, 0);
   doc.setFontSize(15.1);
   doc.text(
-    closedAt.toLocaleDateString("en-US", {
+    reportAt.toLocaleDateString("en-US", {
       month: "long",
       day: "numeric",
       year: "numeric",
@@ -462,6 +470,14 @@ export function approvedReportDate(state) {
   return closedAt;
 }
 
+/** Only an explicit draft preview uses the current time, never a prior approval. */
+export function reportDate(state, preview) {
+  const project = state?.project;
+  if (preview === true && project?.status === "draft"
+    && Number.isSafeInteger(project.revision) && project.revision > 0) return new Date();
+  return approvedReportDate(state);
+}
+
 function reportEntries(state, schedule) {
   if (Object.hasOwn(state, "catalog")) {
     if (!Array.isArray(state.catalog) || !state.catalog.length)
@@ -484,11 +500,12 @@ function reportEntries(state, schedule) {
   return inspectionTargets(schedule).map((target) => ({ key: target.key, label: target.name }));
 }
 
-/** Builds an approved inspection snapshot. The caller handles download or sharing. */
+/** Render the supplied inspection snapshot without changing the revision. */
 export async function createInspectionPdf({
   schedule,
   state,
   backend,
+  preview = false,
   onProgress = () => {},
 }) {
   if (
@@ -520,7 +537,7 @@ export async function createInspectionPdf({
   ) {
     throw new Error("Name this skid before exporting its QC report.");
   }
-  const closedAt = approvedReportDate(state);
+  const reportAt = reportDate(state, preview);
   const entries = reportEntries(state, schedule);
   const validKeys = new Set(entries.map((entry) => entry.key));
   const orphan =
@@ -536,6 +553,7 @@ export async function createInspectionPdf({
     );
   const project = {
     title: REPORT_TITLE,
+    status: state.project.status,
     revision: revisionNumber(state.project),
     skidName: state.project.skidName.trim().replace(/\s+/g, " "),
     checkedByName: state.project.checkedByName,
@@ -563,11 +581,11 @@ export async function createInspectionPdf({
   doc.addFont("NotoSans-Bold.ttf", "NotoSans", "bold");
   doc._reportBoldFont = true;
   // A UTC PDF date remains stable even when two inspectors export in different zones.
-  const pdfDate = `D:${closedAt.toISOString().replace(/[-:T]/g, "").slice(0, 14)}+00'00'`;
+  const pdfDate = `D:${reportAt.toISOString().replace(/[-:T]/g, "").slice(0, 14)}+00'00'`;
   doc.setCreationDate(pdfDate);
   doc.setProperties({
-    title: `${COVER_TITLE} - QC Report - ${project.skidName}`,
-    subject: `Revision ${project.revision} inspection evidence for ${project.skidName}`,
+    title: `${project.status === "draft" ? "DRAFT - " : ""}${COVER_TITLE} - QC Report - ${project.skidName}`,
+    subject: `${project.status === "draft" ? "Draft " : ""}Revision ${project.revision} inspection evidence for ${project.skidName}`,
     author: "Jeevy Fabrication",
     creator: "Jeevy DCS QC Report",
   });
@@ -577,7 +595,7 @@ export async function createInspectionPdf({
     doc.splitTextToSize(printableText(text), PAGE.width - PAGE.margin * 2));
   const signatoryHeight = signatories.reduce((height, lines) =>
     height + lines.length * signatoryStyle.lineHeight + signatoryStyle.gap, 0);
-  const revisionY = drawCover(doc, project, closedAt, logo, "QC Report", {
+  const revisionY = drawCover(doc, project, reportAt, logo, "QC Report", {
     revisionBottom: PAGE.bottom - signatoryStyle.topGap - signatoryHeight,
   });
   let signatoryY = revisionY + signatoryStyle.topGap;
@@ -604,7 +622,7 @@ export async function createInspectionPdf({
       `${totalPhotos - completed} evidence photo(s) are not assigned to scheduled targets. Refresh the inspection and try again.`,
     );
   }
-  drawFooters(doc, project, closedAt);
+  drawFooters(doc, project, reportAt);
   onProgress("Report ready");
   return doc.output("blob");
 }

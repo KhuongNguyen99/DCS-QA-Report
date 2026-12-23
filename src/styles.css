@@ -1318,6 +1318,42 @@ textarea::placeholder {
 .modal-header .icon-button {
   background: #f2f5ed;
 }
+.modal.pdf-preview[open] {
+  display: flex;
+  flex-direction: column;
+  max-width: 1200px;
+}
+.modal.pdf-preview:has(iframe) {
+  height: 100dvh;
+}
+.pdf-preview .modal-header,
+.pdf-preview-info {
+  padding: 14px 18px;
+}
+.pdf-preview-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  background: #f7f8f4;
+}
+.pdf-preview-info p {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.pdf-preview iframe {
+  width: 100%;
+  min-height: 160px;
+  flex: 1;
+  border: 0;
+}
+.pdf-preview-fallback {
+  padding: 18px;
+}
 .record-content {
   padding: 24px;
 }
@@ -2752,6 +2788,11 @@ h3 > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.revision-history li > .revision-export-actions {
+  flex-direction: row;
+  justify-content: flex-end;
+  max-width: 330px;
+}
 .revision-history li span,
 .revision-history li small {
   color: #637166;
@@ -2780,5 +2821,8 @@ h3 > span {
   .revision-history li {
     align-items: flex-start;
     flex-wrap: wrap;
+  }
+  .revision-history li > .revision-export-actions {
+    justify-content: flex-start;
   }
 }

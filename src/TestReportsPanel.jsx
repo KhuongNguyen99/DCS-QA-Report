@@ -642,7 +642,7 @@ export default function TestReportsPanel(props) {
 
 function ScopedTestReportsPanel({
   project, runs = [], inspector, readOnly = false, checkerRequired = false, pending = false, exportProgress = "",
-  onSave, onDelete, onExport, onReview, onDirtyChange,
+  onSave, onDelete, onExport, onPreview, onReview, onDirtyChange,
   getPhotoUrl, onAddSetupPhoto, onUpdateSetupPhoto, onRemoveSetupPhoto, onReorderSetupPhotos, cacheScope, storageScope,
   timeRangeChanges = {}, onTimeRangeChange, graphOrderChanges = {}, onGraphOrderChange,
 }) {
@@ -938,6 +938,13 @@ function ScopedTestReportsPanel({
   const rangeScope = testTimeRangeScope(storageScope, inspector?.id, draft?.walkdownId || project.walkdownId, draft?.revision || project.revision);
   const orderScope = testGraphOrderScope(storageScope, inspector?.id, draft?.walkdownId || project.walkdownId, draft?.revision || project.revision);
   const previewRunId = preview?.id || draft?.id;
+  const previewButton = onPreview && preview && (!draft || project.status === "draft") && (
+    <button type="button" className="button secondary"
+      disabled={blocked || Boolean(stale) || graphEditorDirty || !previewRunId || !["draft", "closed"].includes(project.status)}
+      onClick={() => onPreview(previewRunId, draft ? { ...preview, id: previewRunId } : null)}>
+      <Icon name="report" />Preview test PDF
+    </button>
+  );
   const graphEditorScope = JSON.stringify([project.walkdownId, draft?.revision || project.revision, previewRunId, draft?.runVersion ?? preview?.runVersion ?? null]);
   return <section className="test-reports" aria-label="I/O test reports">
     <div className="card test-intro">
@@ -1000,6 +1007,7 @@ function ScopedTestReportsPanel({
       </fieldset>
       <div className="test-import-actions">
         <button type="button" className="button secondary" disabled={Boolean(busy) || graphEditorDirty} onClick={discard}>Discard changes</button>
+        {previewButton}
         <button type="button" className="button primary" disabled={!draft.data || blocked || readOnly || stale || graphEditorDirty} onClick={save}>
           {busy === "parse" ? "Reading files…" : busy === "save" ? "Saving…" : "Save test run"}
         </button>
@@ -1037,7 +1045,8 @@ function ScopedTestReportsPanel({
             <button className="small-button test-remove" type="button" disabled={blocked || setupDirty || graphEditorDirty} onClick={() => remove(selectedRun)}>Confirm removal</button>
           </> : <button type="button" className="small-button test-remove" disabled={blocked || setupDirty || graphEditorDirty} onClick={() => setConfirmDelete({ id: selectedRun.id, runVersion: selectedRun.runVersion, revision: project.revision, walkdownId: project.walkdownId })}>Remove run</button>}
         </>}
-        <button type="button" className="button primary" disabled={blocked || project.status !== "closed"} onClick={() => onExport(selectedRun?.id)}><Icon name="download" />{exportProgress ? "Exporting…" : "Export test PDF"}</button>
+        {previewButton}
+        <button type="button" className="button primary" disabled={blocked || project.status !== "closed"} onClick={() => onExport(selectedRun?.id)}><Icon name="download" />Export test PDF</button>
       </div>
     </div>}
     {!draft && selectedRun && canEdit(selectedRun) && selectedRun.devices.some(d => getDeviceTestStatus(d) === "Not tested") &&

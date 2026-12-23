@@ -2,7 +2,7 @@ import { valveRows, isValvePositioner, isNotApplicable, applicableChannel, CURRE
 import { jsPDF } from "jspdf";
 import { revisionNumber } from "./domain.js";
 import { assertValveReports } from "./valve-edits.js";
-import { approvedReportDate, drawCover, drawReportFooter, fitImageInBox, loadReportLogo, printableText, reportSignatories } from "./report.js";
+import { reportDate, drawCover, drawReportFooter, fitImageInBox, loadReportLogo, printableText, reportSignatories } from "./report.js";
 import { buildTestChart, formatSourceTime, isTestTimeRange, isDigitalOutputChannel, isEventExcluded } from "./test-chart.js";
 import { isGraphOrder, orderDeviceGraphs } from "./test-graph-order.js";
 import { assertGraphTools, getDeviceDisplayName, runGraphEntries, resolveGraphMeasurement } from "./test-graph-tools.js";
@@ -687,26 +687,27 @@ function runAppendices(writer, run) {
   }
 }
 
-function drawFooters(doc, project, closedAt) {
+function drawFooters(doc, project, reportAt) {
   const count = doc.getNumberOfPages();
-  drawReportFooter(doc, project, closedAt, 1, count);
+  drawReportFooter(doc, project, reportAt, 1, count);
   for (let page = 2; page <= count; page += 1) {
     doc.setPage(page);
     textStyle(doc, 7.5, false, COLOR.muted);
     const label = `Page ${page} of ${count}`;
     const lines = doc.splitTextToSize(printableText(`Revision ${project.revision} | Skid: ${project.skidName}`), WIDTH - doc.getTextWidth(label) - 20);
     if (lines.length > 2) throw new Error("Skid name is too long to fit in the report footer.");
-    doc.text(`Approved: ${dateLabel(closedAt)}`, PAGE.margin, 589 - lines.length * 10);
+    const prefix = project.status === "draft" ? "DRAFT - Pending approval | Preview" : "Approved";
+    doc.text(`${prefix}: ${dateLabel(reportAt)}`, PAGE.margin, 589 - lines.length * 10);
     lines.forEach((line, index) => doc.text(line, PAGE.margin, 599 - (lines.length - index - 1) * 10));
     doc.text(label, PAGE.width - PAGE.margin, 599, { align: "right" });
   }
 }
 
-/** Export only the supplied closed QC revision. Never reads newer live run data. */
-export async function createTestReportPdf({ state, runId = null, backend, timeRanges = {}, graphOrders = {}, onProgress = () => {} } = {}) {
+/** Render only the supplied snapshot. Never read newer live run data. */
+export async function createTestReportPdf({ state, runId = null, backend, preview = false, timeRanges = {}, graphOrders = {}, onProgress = () => {} } = {}) {
   // Capture before the first await, so later UI edits cannot alter an in-flight export.
   const snapshot = structuredClone({ project: state?.project, testRuns: state?.testRuns, timeRanges, graphOrders });
-  const closedAt = approvedReportDate(snapshot);
+  const reportAt = reportDate(snapshot, preview);
   const project = { ...snapshot.project, revision: revisionNumber(snapshot.project) };
   if (typeof project.skidName !== "string" || !project.skidName.trim())
     throw new Error("Name this skid before exporting its I/O test report.");
@@ -723,6 +724,10 @@ export async function createTestReportPdf({ state, runId = null, backend, timeRa
   for (const run of runs) {
     if (run.walkdownId && run.walkdownId !== project.walkdownId)
       throw new Error("The test report contains data from another skid.");
+    if (project.status === "draft") {
+      run.name = run.name?.trim() || "Untitled test run";
+      run.software = { name: run.software?.name?.trim() || "Pending", version: run.software?.version?.trim() || "Pending" };
+    }
     if (typeof run.software?.name !== "string" || !run.software.name.trim()
       || typeof run.software?.version !== "string" || !run.software.version.trim())
       throw new Error("The saved test run is missing its software name or version.");
@@ -828,10 +833,10 @@ export async function createTestReportPdf({ state, runId = null, backend, timeRa
   doc.addFileToVFS("NotoSans-Bold.ttf", bold);
   doc.addFont("NotoSans-Bold.ttf", "NotoSans", "bold");
   doc._reportBoldFont = true;
-  doc.setCreationDate(`D:${closedAt.toISOString().replace(/[-:T]/g, "").slice(0, 14)}+00'00'`);
+  doc.setCreationDate(`D:${reportAt.toISOString().replace(/[-:T]/g, "").slice(0, 14)}+00'00'`);
   doc.setProperties({
-    title: `I/O test report - ${printableText(project.skidName)} - Revision ${project.revision}`,
-    subject: `Approved QC revision ${project.revision}; ${runs.some(run => run.devices.some(hasManualTestStatus)) ? "manual device assessments, " : ""}recorded I/O wiring results and logged observations`,
+    title: `${project.status === "draft" ? "DRAFT - " : ""}I/O test report - ${printableText(project.skidName)} - Revision ${project.revision}`,
+    subject: `${project.status === "draft" ? "Draft" : "Approved"} QC revision ${project.revision}; ${runs.some(run => run.devices.some(hasManualTestStatus)) ? "manual device assessments, " : ""}recorded I/O wiring results and logged observations`,
     author: "Jeevy Fabrication", creator: "Jeevy DCS QC Report",
   });
   const cover = { ...project, skidName: project.skidName.trim().replace(/\s+/g, " ") };
@@ -853,7 +858,7 @@ export async function createTestReportPdf({ state, runId = null, backend, timeRa
   const revisionBottom = 425;
   const detailGap = 20;
   const titleOffset = Math.max(-100, Math.min(0, PAGE.bottom - revisionBottom - detailGap - detailsHeight));
-  const revisionY = drawCover(doc, cover, closedAt, logo, "Test Result",
+  const revisionY = drawCover(doc, cover, reportAt, logo, "Test Result",
     { revisionBottom: revisionBottom + titleOffset, titleOffset });
   const writer = reportWriter(doc, revisionY + detailGap);
   for (const { text, bold } of coverDetails) writer.paragraph(text, { ...coverStyle, bold });
@@ -903,7 +908,7 @@ export async function createTestReportPdf({ state, runId = null, backend, timeRa
     }
     runAppendices(writer, run);
   }
-  drawFooters(doc, project, closedAt);
+  drawFooters(doc, project, reportAt);
   onProgress("Test report ready");
   return doc.output("blob");
 }
