@@ -26,7 +26,9 @@ export function previewContinuation(run, log) {
     }
     if (!count) throw new Error("No readings for " + previous.name);
     list.push({ name: previous.name, count });
-    targets.set(previous.id, { ...previous, channels, comment: "" });
+    const replacement = { ...previous, channels, comment: "" };
+    delete replacement.valveReport; // Previous calibration stays in the archived device.
+    targets.set(previous.id, replacement);
   }
   if (!list.length) throw new Error("No matching Not tested devices.");
   const clock = { ...run.clock };

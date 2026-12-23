@@ -1,5 +1,6 @@
 import { validTestEventEdits } from "./test-event-edits.js";
 import { validGraphTools } from "./test-graph-tools.js";
+import { validValveDraft } from "./valve-edits.js";
 import { validManualStatuses } from "./test-device-results.js";
 
 const PREFIX = "jeevy-qa-test-comments:v1:";
@@ -25,6 +26,8 @@ function valid(record) {
     && text(record.timeZone, 120) && text(record.comment, 4000) && typeof record.requiresFiles === "boolean"
     && (record.eventEdits === undefined || validTestEventEdits(record.eventEdits))
     && (record.graphTools === undefined || validGraphTools(record.graphTools))
+    && (record.valveReports === undefined || validValveDraft(record.valveReports))
+    && (record.valveReportsReset === undefined || typeof record.valveReportsReset === "boolean")
     && (record.manualStatuses === undefined || validManualStatuses(record.manualStatuses))
     && (record.manualStatusesReset === undefined || typeof record.manualStatusesReset === "boolean")
     && object(record.deviceComments) && Object.keys(record.deviceComments).length <= 250
@@ -67,6 +70,8 @@ export function writeTestCommentDraft(scope, draft) {
       sources: draft.sources, requiresFiles: draft.requiresFiles,
       eventEdits: draft.eventEdits === undefined ? [] : draft.eventEdits,
       ...(draft.graphTools === undefined ? {} : { graphTools: draft.graphTools }),
+      ...(draft.valveReports === undefined ? {} : { valveReports: draft.valveReports }),
+      ...(draft.valveReportsReset === undefined ? {} : { valveReportsReset: draft.valveReportsReset }),
       ...(draft.manualStatuses === undefined ? {} : { manualStatuses: draft.manualStatuses }),
       ...(draft.manualStatusesReset === undefined ? {} : { manualStatusesReset: draft.manualStatusesReset }),
     };

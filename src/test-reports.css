@@ -257,3 +257,73 @@
   .test-duration-endpoints,
   .test-duration-result dl { grid-template-columns: 1fr; }
 }
+
+/* Editable valve tables in the test run preview. */
+.valve-tables {
+  margin: 0 0 20px;
+  border: 1px solid #d8e3d2;
+  border-radius: 9px;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.valve-toggle, .valve-actions [aria-pressed], .valve-original button { border: 0; }
+.valve-toggle, .valve-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.valve-toggle {
+  width: 100%;
+  padding: 14px 16px;
+  background: #f2f7ee;
+  color: #2f502c;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+.valve-toggle span + span { font-size: 12px; color: #56754a; }
+.valve-toggle:hover { background: #e9f1e3; }
+.valve-actions { margin: 14px 16px 8px; }
+.valve-actions [role="group"] { display: flex; gap: 4px; flex-wrap: wrap; }
+.valve-actions [aria-pressed] {
+  border-radius: 6px;
+  padding: 9px 12px;
+  color: #586951;
+  background: #f3f6ef;
+  font-size: 12px;
+}
+.valve-actions [aria-pressed="true"] { color: white; background: #365734; }
+.valve-body > p { margin: 10px 16px 15px; color: #566752; font-size: 12px; line-height: 1.55; }
+.valve-scroll { max-height: 60vh; overflow: auto; }
+.valve-scroll table { table-layout: fixed; font-size: 12px; }
+.valve-scroll :is(th, td) { padding: 10px 6px; overflow-wrap: anywhere; }
+.valve-scroll th[scope="row"] { position: static; background: inherit; color: var(--ink); padding-left: 12px; }
+.valve-scroll th:first-child { width: 13%; padding-left: 12px; }
+.valve-scroll .calibration-table th:nth-child(2) { width: 17%; }
+.valve-scroll .calibration-table th:nth-child(3) { width: 21%; }
+.valve-scroll .calibration-table th:is(:nth-child(4), :nth-child(5)) { width: 11%; }
+.valve-scroll .travel-table th:last-child { width: 45%; }
+.valve-scroll :is(input, select, textarea) { font-size: 12px; line-height: 1.4; padding: 8px 6px; }
+.valve-scroll textarea { resize: vertical; min-height: 46px; display: block; }
+.valve-scroll td > span { white-space: pre-wrap; }
+.valve-scroll .valve-manual :is(input, select, textarea) { border-color: #568348; }
+.valve-original { display: flex; flex-wrap: wrap; gap: 3px 6px; margin-top: 4px; color: #65735f; font-size: 11px; }
+.valve-original button { font-weight: 600; padding: 0; color: #32592b; text-decoration: underline; background: none; }
+.valve-scroll .valve-review { background: #fff5d9; }
+.valve-review th small { display: block; color: #864e0a; font-size: 11px; }
+.valve-tables [role="alert"] { color: #a02923; }
+@container (max-width: 840px) {
+  .valve-scroll :is(table, tbody) { display: block; }
+  .valve-scroll thead { display: none; }
+  .valve-scroll tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px; border-top: 1px solid #d8e3d2; }
+  .valve-scroll tr th[scope="row"], .valve-scroll tr td { width: auto; padding: 5px; border: none; }
+  .valve-scroll th[scope="row"], .valve-scroll td:last-child { grid-column: 1 / -1; }
+  .valve-scroll td::before { content: attr(data-label); display: block; margin-bottom: 3px; font-size: 11px; color: #5d6e55; }
+  .valve-scroll :is(input, select, textarea) { font-size: 16px; }
+  .valve-scroll .valve-review th small { display: inline; margin-left: 12px; }
+}
+@container (max-width: 400px) {
+  .valve-scroll tr { grid-template-columns: minmax(0, 1fr); }
+}

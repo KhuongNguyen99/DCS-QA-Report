@@ -1,7 +1,7 @@
-import { valveRows, isValvePositioner, CURRENT_BAND } from "./valve-summary.js";
+import { valveRows, isValvePositioner, isNotApplicable, applicableChannel, CURRENT_BAND } from "./valve-summary.js";
 import { jsPDF } from "jspdf";
 import { revisionNumber } from "./domain.js";
-import { normalizePronetaStatus } from "./proneta-parser.js";
+import { assertValveReports } from "./valve-edits.js";
 import { approvedReportDate, drawCover, drawReportFooter, fitImageInBox, loadReportLogo, printableText, reportSignatories } from "./report.js";
 import { buildTestChart, formatSourceTime, isTestTimeRange, isDigitalOutputChannel, isEventExcluded } from "./test-chart.js";
 import { isGraphOrder, orderDeviceGraphs } from "./test-graph-order.js";
@@ -127,14 +127,6 @@ function textStyle(doc, size = 10, bold = false, color = COLOR.ink) {
 
 function paragraphLines(doc, value, width = WIDTH) {
   return printableText(value).split("\n").flatMap(line => doc.splitTextToSize(line || " ", width));
-}
-
-function isNotApplicable(value) {
-  return normalizePronetaStatus(value) === "Not applicable";
-}
-
-function applicableChannel({ symbolicName, status, rawStatus }) {
-  return ![symbolicName, status, rawStatus].some(isNotApplicable);
 }
 
 function resultLabel(value) {
@@ -288,7 +280,7 @@ function reportWriter(doc, y) {
       y += headerHeight;
     }
     tableHeader();
-    for (const row of rows) {
+    for (const [rowIndex, row] of rows.entries()) {
       const cells = row.map(cellLines);
       const totalLines = Math.max(1, ...cells.map((lines) => lines.length));
       const rowHeight = totalLines * lineHeight + padding * 2;
@@ -307,7 +299,7 @@ function reportWriter(doc, y) {
         }
         const count = Math.min(totalLines - offset, available);
         let x = PAGE.margin;
-        const flagged = reviewRows && Boolean(row.at(-1));
+        const flagged = reviewRows && reviewRows[rowIndex];
         if (flagged) {
           doc.setFillColor(255, 239, 198);
           doc.rect(PAGE.margin, y, WIDTH, count * lineHeight + padding * 2, "F");
@@ -660,17 +652,21 @@ function valveSummary(writer, run, deviceGraphs) {
   if (!rows.length) return;
   writer.page("Valve summary");
   writer.paragraph(run.name + "  |  " + rows.length + (rows.length === 1 ? " valve" : " valves") +
-    "  |  Highlighted rows need review. Current review band: ±" + CURRENT_BAND.toFixed(2) + " mA from each target.",
+    "  |  Highlighted rows need review. Current review band: ±" + CURRENT_BAND.toFixed(2) + " mA from each target." +
+    (rows.some(row => row.manual) ? "  |  * Manual entry" : ""),
     { size: 8.5, gap: 4, color: COLOR.muted });
   const centered = (label, width) => ({ label, width, align: "center" });
   writer.table([
     { label: "Valve", width: 93 }, centered("Opening time", 96), centered("Closing time", 96),
     centered("Test result", 95), { label: "Note", width: WIDTH - 380 },
-  ], rows.map(r => r.timing), { caption: "Valve travel times", reviewRows: true });
+  ], rows.map(r => r.timing), { caption: "Valve travel times", reviewRows: rows.map(r => r.timingFlag) });
   writer.table([
     { label: "Valve", width: 93 }, { label: "Positioner", width: 105 }, { label: "Operation", width: 93 },
     centered("Closed · Min", 92), centered("Open · Max", 92), { label: "Note", width: WIDTH - 475 },
-  ], rows.map(r => r.calibration), { caption: "Positioner calibration  |  Recorded range in each -POS chart  |  Closed ~4 mA, open ~20 mA", reviewRows: true });
+  ], rows.map(r => r.calibration), {
+    caption: "Positioner calibration  |  Automatic values from -POS charts  |  Closed ~4 mA, open ~20 mA",
+    reviewRows: rows.map(r => r.calibrationFlag),
+  });
 }
 
 function runAppendices(writer, run) {
@@ -733,6 +729,7 @@ export async function createTestReportPdf({ state, runId = null, backend, timeRa
     if (!Array.isArray(run.devices) || run.devices.some((device) => !device.name || !Array.isArray(device.channels)))
       throw new Error("The saved test run has incomplete device data.");
     assertManualTestStatuses(run.devices);
+    assertValveReports(run.devices);
     if (run.graphTools !== undefined) assertGraphTools(run.graphTools);
     // References and duration triggers use the complete approved run, regardless
     // of display filtering, graph order, drawing style, or the visible X range.

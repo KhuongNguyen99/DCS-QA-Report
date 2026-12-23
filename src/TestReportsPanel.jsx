@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ContinuationImport, ContinuationHistory } from "./ContinuationImport.jsx";
 import Icon from "./Icons.jsx";
+import ValveTables from "./ValveTables.jsx";
+import { assertValveReports, VALVE_FIELDS } from "./valve-edits.js";
 import { revisionNumber } from "./domain.js";
 import PhotoGallery from "./PhotoGallery.jsx";
 import { parsePronetaFiles } from "./proneta-parser.js";
@@ -26,6 +28,8 @@ const describeTime = (clock) => Number.isFinite(clock?.startMs) && Number.isFini
   : "No timestamped events in this run";
 const EMPTY_SOFTWARE = { name: "Siemens PRONETA Basic", version: "" };
 const sourceHashes = sources => (sources || []).map(source => source.sha256.toLowerCase()).sort().join(",");
+const valveReportsFrom = run => Object.fromEntries((run?.devices || []).filter(device => device.valveReport)
+  .map(device => [device.id, device.valveReport]));
 const manualStatusesFrom = run => Object.fromEntries((run?.devices || []).filter(hasManualTestStatus)
   .map(device => [device.id, device.manualStatus]));
 
@@ -367,7 +371,7 @@ function Parameters({ parameters = [], title = "Set parameters" }) {
 export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDisabled = false, editingComments = true,
   timeRangeScope = null, selectionScope = null, rangeOverrides = {}, onTimeRangeChange, onEventExclusionChange,
   graphOrderScope = null, orderOverrides = {}, onGraphOrderChange,
-  onGraphToolsChange, onManualStatusChange, graphEditorDirty = false, onGraphEditorDirty, graphEditorScope }) {
+  onGraphToolsChange, onManualStatusChange, onValveChange, onSaveRun, closed, graphEditorDirty = false, onGraphEditorDirty, graphEditorScope }) {
   const resultId = useId();
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(() => readTestSelection(selectionScope, runId));
@@ -380,12 +384,17 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
   const graphChoices = useMemo(() => runGraphEntries(run), [run]);
   const availableGraphs = new Set(graphChoices.map(entry => JSON.stringify([entry.deviceId, entry.graphKey])));
   const unmatchedTools = (run.graphTools?.graphs || []).filter(entry => !availableGraphs.has(JSON.stringify([entry.deviceId, entry.graphKey])));
-  const viewKey = JSON.stringify([timeRangeScope, runId, device?.id, run.clock?.startMs, run.clock?.endMs]);
+  const rangeKey = id => JSON.stringify([timeRangeScope, runId, id, run.clock?.startMs, run.clock?.endMs]);
+  const viewKey = rangeKey(device?.id);
   const storedRange = useMemo(() => readDeviceTimeRange(timeRangeScope, runId, device?.id, run.clock),
     [timeRangeScope, runId, device?.id, run.clock?.startMs, run.clock?.endMs]);
-  const override = rangeOverrides[device?.id];
-  const chosenRange = localRanges[viewKey] || (Object.hasOwn(rangeOverrides, device?.id)
-    && (override === null || isTestTimeRange(override, run.clock)) ? { range: override, error: "" } : storedRange);
+  function rangeFor(id) {
+    const override = rangeOverrides[id];
+    return localRanges[rangeKey(id)] || (Object.hasOwn(rangeOverrides, id)
+      && (override === null || isTestTimeRange(override, run.clock)) ? { range: override, error: "" }
+      : id === device?.id ? storedRange : readDeviceTimeRange(timeRangeScope, runId, id, run.clock));
+  }
+  const chosenRange = rangeFor(device?.id);
   const automaticRange = useMemo(() => deviceCalculationTimeRange(device, run), [device, run]);
   const sliderClock = { ...run.clock,
     startMs: Math.min(automaticRange.startMs, chosenRange.range?.startMs ?? automaticRange.startMs),
@@ -424,6 +433,8 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
       <div><span>Device results</span><strong>{counts.Passed || 0} passed · {counts.Failed || 0} failed · {counts["Not tested"] || 0} not tested</strong></div>
     </div>
     <p className="test-meaning">Device results use your manual assessment when entered, otherwise the recorded PRONETA result. Channel results show the original wiring result. Graphs show logged signal changes in their original units.</p>
+    <ValveTables run={run} entries={graphChoices} rangeFor={id => rangeFor(id).range}
+      onChange={onValveChange} disabled={commentsDisabled || graphEditorDirty} onSave={onSaveRun} closed={closed} />
     {unmatchedTools.length > 0 && <details className="test-unmatched-graph-tools" open>
       <summary>{unmatchedTools.length} saved graph configuration{unmatchedTools.length === 1 ? " has" : "s have"} no matching graph</summary>
       <p>These names, styles, and calculations are retained. Restore the matching source files to view them with their graph.</p>
@@ -554,6 +565,8 @@ function previewEventMerge(run, draft) {
   const canonical = value => JSON.stringify(value, (_, item) =>
     item && typeof item === "object" && !Array.isArray(item)
       ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
+  for (const [id, report] of Object.entries(draft.valveReports || {}))
+    compare(id + " valve table", canonical(report), canonical(run.devices.find(d => d.id === id)?.valveReport || {}));
   const data = applyTestEventEdits(run, draft.eventEdits);
   const additions = [];
   if (draft.graphTools && (draft.graphTools.graphs.length || draft.graphTools.deviceNames.length)) {
@@ -646,6 +659,7 @@ function ScopedTestReportsPanel({
       timeZone: cached.timeZone?.trim() ? cached.timeZone : UNKNOWN_TIME_ZONE,
       graphTools: cached.graphTools ?? run?.graphTools,
       manualStatuses: cached.manualStatuses ?? manualStatusesFrom(run),
+      valveReports: cached.valveReports ?? valveReportsFrom(run),
       eventEdits: cached.eventEdits || [], eventReplayError,
       reselectSources: cached.requiresFiles ? cached.sources : null,
       data };
@@ -712,6 +726,7 @@ function ScopedTestReportsPanel({
       comment: run?.comment || "",
       graphTools: run?.graphTools === undefined ? undefined : structuredClone(run.graphTools),
       manualStatuses: manualStatusesFrom(run),
+      valveReports: valveReportsFrom(run),
       deviceComments: Object.fromEntries((run?.devices || []).map(device => [device.id, device.comment || ""])),
       deviceNames: Object.fromEntries((run?.devices || []).map(device => [device.id, device.name])),
       sources: (run?.sources || []).map(({ name, sha256 }) => ({ name, sha256 })),
@@ -759,6 +774,17 @@ function ScopedTestReportsPanel({
     if (current === status) return;
     const next = previous || draftFrom(selectedRun);
     updateDraft({ ...next, manualStatuses: { ...next.manualStatuses, [deviceId]: status } });
+    setConfirmDelete(null); setError("");
+  }
+  function changeValveField(id, key, value) {
+    if (readOnly || checkerRequired || project.status !== "draft" || stale || blocked || setupDirty || graphEditorDirty || busyRef.current
+      || (!draft && (!selectedRun || !canEdit(selectedRun)))) return;
+    const next = draftRef.current || draftFrom(selectedRun);
+    if (!next.data?.devices.some(device => device.id === id)) return;
+    const row = { ...next.valveReports[id] };
+    if (value === undefined) delete row[key];
+    else row[key] = value;
+    updateDraft({ ...next, valveReports: { ...next.valveReports, [id]: row } });
     setConfirmDelete(null); setError("");
   }
   function changeEventExclusion(deviceId, channelId, seriesIndex, pointIndex, excluded) {
@@ -831,6 +857,9 @@ function ScopedTestReportsPanel({
       }
       const data = applyTestEventEdits(parsed, draft.eventEdits || []);
       if (run === parseRef.current) updateDraft(previous => previous && ({ ...previous, data, reselectSources: null, eventReplayError: "",
+        valveReports: sourceHashes(previous.sources) === sourceHashes(parsed.sources) ? previous.valveReports : {},
+        valveReportsReset: previous.valveReportsReset || (sourceHashes(previous.sources) !== sourceHashes(parsed.sources)
+          && Object.values(previous.valveReports).some(row => Object.keys(row).length > 0)),
         manualStatuses: sourceHashes(previous.sources) === sourceHashes(parsed.sources) ? previous.manualStatuses : {},
         manualStatusesReset: previous.manualStatusesReset || (sourceHashes(previous.sources) !== sourceHashes(parsed.sources)
           && Object.values(previous.manualStatuses || {}).some(isManualTestStatus)),
@@ -863,6 +892,7 @@ function ScopedTestReportsPanel({
     try {
       if (access.current.readOnly || access.current.revision !== draft.revision || access.current.walkdownId !== draft.walkdownId)
         throw new Error("This draft belongs to an earlier revision. Discard it and reopen the current report.");
+      assertValveReports(payload.devices);
       const saved = await onSave(payload, draft.revision);
       const savedId = saved?.id || draft.id;
       setSelectedId(savedId);
@@ -892,6 +922,11 @@ function ScopedTestReportsPanel({
     devices: draft.data.devices.map(device => {
       const next = { ...device,
         comment: Object.hasOwn(draft.deviceComments, device.id) ? draft.deviceComments[device.id] : device.comment ?? "" };
+      if (Object.hasOwn(draft.valveReports, device.id)) {
+        const row = draft.valveReports[device.id];
+        if (Object.keys(row).length) next.valveReport = row;
+        else delete next.valveReport;
+      }
       if (Object.hasOwn(draft.manualStatuses || {}, device.id)) {
         if (draft.manualStatuses[device.id] === null) delete next.manualStatus;
         else next.manualStatus = draft.manualStatuses[device.id];
@@ -918,6 +953,7 @@ function ScopedTestReportsPanel({
     {draft && <section className="card test-import-form" aria-label="Import test run">
       <h3>{draft.runVersion ? "Edit test run" : "Import a test run"}</h3>
       {draft.recovered && <p role="status">Recovered pending {draft.eventEdits?.length ? "comments and event edits" : "comments"}{Object.keys(draft.manualStatuses || {}).length > 0 && " and device results"} for {draft.name || "this test run"}, revision {revisionNumber(project, draft.revision)}. They remain unsaved until Save test run.</p>}
+      {draft.valveReportsReset && <p role="status">Source files changed. Review the new valve readings and reapply any manual values and notes.</p>}
       {draft.manualStatusesReset && <p role="status">Manual device results were cleared because the source files changed. Review the new readings and select the results again.</p>}
       {draft.eventReplayError && <p className="field-error" role="alert">{draft.eventReplayError}</p>}
       {(readOnly || stale) && <p className="field-error" role="alert">{checkerRequired && !stale
@@ -976,6 +1012,12 @@ function ScopedTestReportsPanel({
       {Object.entries(draft.deviceComments).map(([id, comment]) => <TestComment key={id}
         title={`Device comment for ${draft.deviceNames[id] || id}`} value={comment} disabled={blocked}
         onChange={canComment ? value => changeComment(id, value) : undefined} />)}
+      {Object.keys(draft.valveReports).length > 0 && <section className="test-recovered-results">
+        <h4>Pending valve calibration and notes</h4>
+        {Object.entries(draft.valveReports).map(([id, row]) => <p key={id}>{draft.deviceNames[id] || id} · {
+          Object.entries(row).map(([key, value]) => VALVE_FIELDS[key].label + " — " + (value || "(cleared)")).join(" · ") || "Restore Auto"
+        }</p>)}
+      </section>}
       {Object.keys(draft.manualStatuses || {}).length > 0 && <section className="test-recovered-results" aria-label="Recovered device test results">
         <h4>Pending device results</h4>
         <ul>{Object.entries(draft.manualStatuses).map(([id, status]) => <li key={id}>
@@ -1008,6 +1050,9 @@ function ScopedTestReportsPanel({
       onRemovePhoto={onRemoveSetupPhoto} onReorderPhotos={onReorderSetupPhotos} onDirtyChange={setSetupDirty} />}
     {preview && <section className="card test-preview"><header><h2>{preview.name}</h2><span>{draft ? "Unsaved preview" : `Revision ${revisionNumber(project)}`}</span></header>
       <TestRunDetail key={preview.id || draft?.id} run={preview} onCommentChange={canComment ? changeComment : undefined}
+        closed={project.status === "closed"}
+        onValveChange={canComment && !checkerRequired && project.status === "draft" ? changeValveField : undefined}
+        onSaveRun={draft && canComment && !checkerRequired && project.status === "draft" ? save : undefined}
         onManualStatusChange={canComment && !checkerRequired && project.status === "draft" ? changeManualStatus : undefined}
         onEventExclusionChange={canComment ? changeEventExclusion : undefined}
         onGraphToolsChange={canComment ? changeGraphTools : undefined} graphEditorDirty={graphEditorDirty}

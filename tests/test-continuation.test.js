@@ -13,6 +13,8 @@ async function sample() {
   run.runVersion = 2;
   run.devices[0].manualStatus = "Passed";
   run.devices[1].manualStatus = "Failed";
+  run.devices[0].valveReport = { closedMa: "4.01" };
+  run.devices[2].valveReport = { calibrationNote: "Previous calibration" };
   run.devices[2].comment = "Previous test";
   run.graphTools = { version: 1, deviceNames: [], graphs: run.devices.map(d => ({
     deviceId: d.id, graphKey: "trace", measurements: [{id:"time",name:"Test",unit:"s",
@@ -30,6 +32,7 @@ test("only matching untested readings change, previous data and measurements rem
   assert.equal(archived,1);
   assert.deepEqual(data.devices.slice(0,2),run.devices.slice(0,2));
   assert.deepEqual(data.deviceReplacements[0].devices,[run.devices[2]]);
+  assert.equal(Object.hasOwn(data.devices[2], "valveReport"), false);
   assert.equal(data.devices[2].channels[0].series[0].points[0].sourceId,data.sources[1].id);
   assert.equal(data.clock.startMs,run.clock.startMs);
   assert.equal(data.clock.endMs,log.clock.endMs);

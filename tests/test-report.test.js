@@ -2021,3 +2021,28 @@ test("positioner calibration uses actual minimum and maximum chart samples indep
     assert.deepEqual(state, original);
   });
 });
+
+test("manual valve report values and notes appear in the selected PDF without changing charts or hiding review rows", async () => {
+  await withFonts(async () => {
+    const state = valveFixture(["V-3501", "V-3501-Y", "V-3541"]);
+    const [normal, reset, review] = state.testRuns[0].devices;
+    normal.valveReport = { positioner: "POS-A", closedMa: "4.11", openMa: "20.03",
+      calibrationNote: "Bench check complete.", travelNote: "Repeatable stroke." };
+    reset.valveReport = { calibrationNote: "" };
+    review.valveReport = { openMa: "18.50" };
+    const before = structuredClone(state);
+    const pdf = await pdfContent(await createTestReportPdf({ state, runId: state.testRuns[0].id }));
+    const page = pdf.pages.findIndex(p => p.includes("Valve summary"));
+    const summary = pdf.pages[page].replace(/\s+/g, " ");
+    assert.match(summary, /\* Manual entry/);
+    assert.match(summary, /V-3501 2 s 3 s Passed Repeatable stroke\. \*/);
+    assert.match(summary, /POS-A \* Opens on FB rise 4.11 mA \* 20.03 mA \* Bench check complete\. \*/);
+    assert.match(summary, /Normally open 4.00 mA 19.98 mA/);
+    assert.doesNotMatch(summary, /Later reading/);
+    assert.match(summary, /18.50 mA \* Open current outside band/);
+    assert.equal(pdfFilledRectangles(pdf.streams[page]).filter(r => r.color[0] === 1 && r.color[2] < 0.8).length, 2);
+    assert.deepEqual(state, before);
+    normal.valveReport.closedMa = "oops";
+    await assert.rejects(createTestReportPdf({ state }), /Enter a number in mA/);
+  });
+});

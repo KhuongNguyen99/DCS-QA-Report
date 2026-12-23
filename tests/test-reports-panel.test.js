@@ -47,9 +47,11 @@ before(async () => {
     },
     bundle: true, format: "iife", outfile: output, define: { "process.env.NODE_ENV": '"development"' },
     plugins: [{ name: "test-parser-boundary", setup(builder) {
-      builder.onResolve({ filter: /[\\/]proneta-parser\.js$/ }, () => ({ path: "parser", namespace: "test" }));
+      builder.onResolve({ filter: /[\\/]proneta-parser\.js$/ }, args => args.namespace === "test" ? undefined : ({ path: "parser", namespace: "test" }));
       builder.onLoad({ filter: /.*/, namespace: "test" }, () => ({
-        contents: `export const parsePronetaFiles = (files, options) => new Promise((resolve, reject) => window.parses.push({ files, options, resolve, reject }));`, loader: "js",
+        resolveDir: fileURLToPath(new URL("../src", import.meta.url)),
+        contents: `export { normalizePronetaStatus } from "./proneta-parser.js";
+        export const parsePronetaFiles = (files, options) => new Promise((resolve, reject) => window.parses.push({ files, options, resolve, reject }));`, loader: "js",
       }));
       builder.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
     } }], logLevel: "silent",
@@ -2252,4 +2254,136 @@ test("recovery shows local and shared durations when a calculation endpoint chan
   await h.click(h.button("Preview event merge"));
   assert.match(h.text(), /local: 30 s.*shared: 29 s/);
   assert.equal(h.button("Save merged test run"), undefined);
+});
+
+function valveRun() {
+  const run = savedRun();
+  const device = run.devices[0];
+  device.name = "V-3501-Y";
+  device.comment = "Original tester comment.";
+  const positioner = device.channels[0].series[0];
+  Object.assign(positioner, { name: device.name + "-POS", kind: "analog", unit: "mA",
+    points: [0, 19.98, 4.06, 24].map((value, i) => ({
+      valid: true, value, timeMs: startMs + i * 1000, sourceRow: i + 10, rawValue: value + " mA",
+      ...(i === 3 ? { excluded: true } : {}),
+    })) });
+  run.graphTools = { version: 1, deviceNames: [], graphs: [{
+    deviceId: device.id, graphKey: deviceGraphEntries(device)[0].key,
+    measurements: [{ id: "duration", name: "Test interval", unit: "s",
+      start: { kind: "time", timeMs: startMs }, end: { kind: "time", timeMs: startMs + 3000 } }],
+  }] };
+  return run;
+}
+
+test("valve table edits survive draft recovery, save, reset and closed revision review", async t => {
+  const run = valveRun(), original = structuredClone(run);
+  const h = await setup(t, { runs: [run] });
+  const field = (page, label) => page.query('[aria-label="' + label + ' for V-3501-Y"]');
+  await h.click(h.query(".valve-toggle"));
+  assert.equal(field(h, "Closed (mA)").value, "4.06");
+  assert.equal(field(h, "Open (mA)").value, "19.98");
+  assert.equal(field(h, "Operation").value, "Normally open");
+  await h.fill(field(h, "Closed (mA)"), "4.12");
+  await h.fill(field(h, "Open (mA)"), "20.01");
+  await h.select(field(h, "Operation"), "Dual solenoid");
+  await h.fill(field(h, "Positioner"), "POS-A");
+  await h.fill(field(h, "Calibration note"), "Bench test.");
+  await h.click(h.button("Travel times"));
+  assert.match(field(h, "Travel time note").value, /Open time missing/);
+  await h.fill(field(h, "Travel time note"), "Check timer.");
+  assert.equal(h.window.calls.length, 0);
+  const stored = h.stored();
+  await h.unmount();
+  const r = await setup(t, { runs: [run] }, { stored });
+  await r.click(r.query(".valve-toggle"));
+  assert.equal(field(r, "Calibration note").value, "Bench test.");
+  await r.fill(field(r, "Calibration note"), "Bench test complete.");
+  await r.click(r.query(".valve-actions .primary"));
+  const saved = structuredClone(r.window.calls[0].payload);
+  assert.equal(saved.runVersion, run.runVersion);
+  assert.deepEqual(saved.devices[0].valveReport, { positioner: "POS-A", operation: "Dual solenoid",
+    closedMa: "4.12", openMa: "20.01", calibrationNote: "Bench test complete.", travelNote: "Check timer." });
+  assert.deepEqual(saved.devices[0].channels, original.devices[0].channels);
+  assert.deepEqual(saved.graphTools, original.graphTools);
+  assert.deepEqual(run, original);
+  await r.settle();
+  assert.equal(field(r, "Closed (mA)").value, "4.12");
+  await r.click(r.button("Restore automatic Closed (mA) for V-3501-Y"));
+  assert.equal(field(r, "Closed (mA)").value, "4.06");
+  await r.click(r.button("Travel times"));
+  await r.fill(field(r, "Travel time note"), "");
+  await r.click(r.button("Save test run"));
+  const edits = r.window.calls[1].payload.devices[0].valveReport;
+  assert.equal(Object.hasOwn(edits, "closedMa"), false);
+  assert.equal(edits.travelNote, "");
+  await r.settle();
+  await r.configure({ project: { ...project, status: "closed" }, readOnly: true });
+  await r.click(r.button("Positioner calibration"));
+  assert.equal(r.query(".valve-tables input, .valve-tables textarea, .valve-tables select"), null);
+  assert.match(r.query(".valve-tables").textContent, /Bench test complete/);
+});
+
+test("valve overrides validate before save and do not transfer to different source logs", async t => {
+  const run = valveRun();
+  delete run.devices[0].channels[0].series[0].points[3].excluded;
+  const h = await setup(t, { runs: [run] });
+  await h.click(h.query(".valve-toggle"));
+  await h.fill(h.query('[aria-label="Open (mA) for V-3501-Y"]'), "4x");
+  await h.click(h.button("Save test run"));
+  assert.equal(h.window.calls.length, 0);
+  assert.match(h.text(), /Enter a number in mA/);
+  await h.click(h.button("Restore automatic Open (mA) for V-3501-Y"));
+  await h.fill(h.query('[aria-label="Calibration note for V-3501-Y"]'), "Old note");
+  const fresh = valveRun();
+  fresh.sources[0].sha256 = "cd".repeat(32);
+  fresh.devices[0].channels[0].series[0].points[3].excluded = false;
+  await h.choose();
+  await h.finishParse(fresh);
+  assert.match(h.text(), /Source files changed/);
+  await h.click(h.button("Save test run"));
+  assert.equal(Object.hasOwn(h.window.calls[0].payload.devices[0], "valveReport"), false);
+  await h.settle();
+});
+
+test("event recovery never discards an unsaved calibration note or replaces a newer one", async t => {
+  const run = valveRun();
+  const old = await setup(t, { runs: [run] });
+  await old.click(old.query(".valve-toggle"));
+  await old.fill(old.query('[aria-label="Calibration note for V-3501-Y"]'), "Local reading");
+  const stored = old.stored();
+  await old.unmount();
+  const latest = structuredClone(run);
+  latest.runVersion++;
+  latest.devices[0].valveReport = { calibrationNote: "Shared reading" };
+  const h = await setup(t, { runs: [latest] }, { stored });
+  assert.match(h.text(), /Local reading/);
+  assert.equal(h.button("Save test run").disabled, true);
+  await h.click(h.button("Preview event merge"));
+  assert.match(h.text(), /Local details differ.*Local reading.*Shared reading/);
+  assert.equal(h.button("Save merged test run"), undefined);
+  assert.deepEqual(h.stored(), stored);
+  assert.equal(h.window.calls.length, 0);
+});
+
+test("automatic valve cells follow the graph window, manual values remain fixed until reset", async t => {
+  const run = valveRun();
+  const h = await setup(t, { runs: [run] });
+  await h.click(h.query(".valve-toggle"));
+  const closed = () => h.query('[aria-label="Closed (mA) for V-3501-Y"]');
+  const open = () => h.query('[aria-label="Open (mA) for V-3501-Y"]');
+  await h.fill(closed(), "4.18");
+  await h.fill(h.query('[name="rangeStart"]'), String(startMs + 1500));
+  await h.click(h.button("Apply time range"));
+  assert.equal(open().value, "4.06");
+  assert.equal(closed().value, "4.18");
+  assert.match(h.query('[aria-label="Calibration note for V-3501-Y"]').value, /Open current outside band/);
+  await h.click(h.button("Reset to auto"));
+  assert.equal(open().value, "19.98");
+  assert.equal(closed().value, "4.18");
+  await h.click(h.button("Restore automatic Closed (mA) for V-3501-Y"));
+  await h.click(h.button("Save test run"));
+  assert.equal(Object.hasOwn(h.window.calls[0].payload.devices[0], "valveReport"), false);
+  await h.settle();
+  await h.configure({ inspector: { id: "another-inspector", isAdmin: false } });
+  assert.equal(h.query(".valve-tables input, .valve-tables textarea, .valve-tables select"), null);
 });

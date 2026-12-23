@@ -985,3 +985,20 @@ test("database catalog matches every exact revision-3 schedule ID and terminal",
   for (const [key, label] of equipment)
     assert.match(sql, new RegExp(`\\('${key}', 'equipment', null, '${label}'\\)`));
 });
+
+test("valve overrides are versioned with the device and invalid entries never reach the save RPC", async () => {
+  const h = fixture();
+  const device = { id: "v", name: "V-3501", channels: [], status: "Passed" };
+  const run = { id: "66666666-6666-4666-8666-666666666666", runVersion: 4, schemaVersion: 1,
+    name: "Calibration", software: { name: "PRONETA Basic", version: "3.9" } };
+  for (const valveReport of [null, { closedMa: "" }, { openMa: "NaN" }, { operation: "invalid" },
+    { calibrationNote: "ab\0cd" }, { travelNote: "x".repeat(501) }, { injected: "x" }])
+    await assert.rejects(h.backend.saveTestRun({ ...run, devices: [{ ...device, valveReport }] }), /valve|V-3501/i);
+  assert.deepEqual(h.calls, []);
+  const valveReport = { closedMa: "4.06", travelNote: "", calibrationNote: "Reference current verified." };
+  await h.backend.saveTestRun({ ...run, devices: [{ ...device, valveReport }] });
+  const request = h.calls.at(-1)[1];
+  assert.deepEqual(request.p_data.devices, [{ ...device, valveReport }]);
+  assert.equal(request.p_expected_run_version, 4);
+  assert.equal(request.p_expected_revision, 17);
+});

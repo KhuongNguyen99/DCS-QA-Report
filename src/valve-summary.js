@@ -1,3 +1,5 @@
+import { normalizePronetaStatus } from "./proneta-parser.js";
+import { valveFieldError } from "./valve-edits.js";
 import { getDeviceTestStatus } from "./test-device-results.js";
 import { formatSourceTime } from "./test-chart.js";
 
@@ -9,13 +11,23 @@ const missing = "-";
 const time = ms => ms < 1000 ? "<1 s" : (ms / 1000) + " s";
 const current = value => value.toFixed(2) + " mA";
 
+export function isNotApplicable(value) {
+  return normalizePronetaStatus(value) === "Not applicable";
+}
+
+export function applicableChannel({ symbolicName, status, rawStatus }) {
+  return ![symbolicName, status, rawStatus].some(isNotApplicable);
+}
+
+export const isValve = device => /^V-\d/.test(tagOf(device.name));
+
 export function isValvePositioner(device, series) {
   return series.kind === "analog" && series.unit?.trim().toLowerCase() === "ma"
     && tagOf(series.name) === tagOf(device.name) + "-POS";
 }
 
 function calibrationRange(positions, notes) {
-  const empty = { min: missing, max: missing };
+  const empty = { closedMa: "", openMa: "" };
   if (positions.length !== 1) {
     notes.push(positions.length ? "Multiple positioner charts." : "Positioner chart missing.");
     return empty;
@@ -30,23 +42,32 @@ function calibrationRange(positions, notes) {
     min = Math.min(min, value);
     max = Math.max(max, value);
   }
-  if (!near(min, 4)) notes.push("Closed current outside band.");
-  if (!near(max, 20)) notes.push("Open current outside band.");
-  return { min: current(min), max: current(max) };
+  return { closedMa: min.toFixed(2), openMa: max.toFixed(2), min, max };
 }
 
 export function valveRows(devices, chartsByDevice) {
   const rows = [];
   for (const device of devices) {
     const tag = tagOf(device.name);
-    if (!/^V-\d/.test(tag)) continue;
-    const normallyOpen = tag === "V-3501-Y";
-    const dual = tag === "V-3511" || tag === "V-3541";
+    if (!isValve(device)) continue;
+    const edits = device.valveReport || {};
+    const operation = tag === "V-3501-Y" ? "Normally open" :
+      tag === "V-3511" || tag === "V-3541" ? "Dual solenoid" : "Opens on FB rise";
+    const normallyOpen = (edits.operation ?? operation) === "Normally open";
+    const dual = (edits.operation ?? operation) === "Dual solenoid";
     const charts = chartsByDevice.get(device) || [];
     const measurements = charts.flatMap(c => c.measurements);
     const positions = charts.filter(c => isValvePositioner(device, c.series));
     const timing = [], calibration = [];
     const range = calibrationRange(positions, calibration);
+    for (const [key, original, target, label] of [
+      ["closedMa", range.min, 4, "Closed"], ["openMa", range.max, 20, "Open"],
+    ]) {
+      const changed = Object.hasOwn(edits, key);
+      if (changed && valveFieldError(key, edits[key])) continue;
+      const reading = changed ? Number(edits[key]) : original;
+      if (reading !== undefined && !near(reading, target)) calibration.push(label + " current outside band.");
+    }
     const status = getDeviceTestStatus(device);
     if (status !== "Passed") timing.push(status === "Failed" ? "Device failed." : "Test result pending.");
     function stroke(open) {
@@ -77,11 +98,23 @@ export function valveRows(devices, chartsByDevice) {
       const later = positions[0].observations.find(p => p.timeMs > last.endMs && near(p.value, last.open ? 4 : 20));
       if (later) calibration.push("Later reading: " + current(later.value) + " at " + formatSourceTime(later.timeMs) + ".");
     }
+    const auto = {
+      positioner: positions.length === 1 ? positions[0].series.name : "",
+      operation, closedMa: range.closedMa, openMa: range.openMa,
+      travelNote: timing.join(" "), calibrationNote: calibration.join(" "),
+    };
+    // Notes may be replaced or cleared. Review highlighting stays tied to the checks.
+    function cell(key, unit = "") {
+      const value = (edits[key] ?? auto[key]).trim();
+      if (!value) return unit || key === "positioner" ? missing : "";
+      return value + unit + (Object.hasOwn(edits, key) ? " *" : "");
+    }
     rows.push({
-      timing: [device.name, open.duration, close.duration, status, timing.join(" ")],
-      calibration: [device.name, positions.length === 1 ? positions[0].series.name : missing,
-        normallyOpen ? "Normally open" : dual ? "Dual solenoid" : "Opens on FB rise",
-        range.min, range.max, calibration.join(" ")],
+      device, auto, manual: Object.keys(edits).length > 0,
+      timingFlag: timing.length > 0, calibrationFlag: calibration.length > 0,
+      timing: [device.name, open.duration, close.duration, status, cell("travelNote")],
+      calibration: [device.name, cell("positioner"), cell("operation"),
+        cell("closedMa", " mA"), cell("openMa", " mA"), cell("calibrationNote")],
     });
   }
   return rows;
