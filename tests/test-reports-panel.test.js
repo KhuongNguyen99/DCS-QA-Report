@@ -2282,13 +2282,20 @@ test("valve table edits survive draft recovery, save, reset and closed revision 
   await h.click(h.query(".valve-toggle"));
   assert.equal(field(h, "Closed (mA)").value, "4.06");
   assert.equal(field(h, "Open (mA)").value, "19.98");
-  assert.equal(field(h, "Operation").value, "Normally open");
+  assert.equal(field(h, "Operation").value, "NO - Spring load");
+  assert.deepEqual(Array.from(field(h, "Operation").options, option => option.text),
+    ["NC - Spring load", "NO - Spring load", "dual solenoids"]);
+  assert.equal(h.document.querySelectorAll(".valve-tables table").length, 1);
+  const row = field(h, "Calibration note").closest("tr");
+  assert.equal(row, field(h, "Travel time note").closest("tr"));
+  assert.equal(row.cells.length, 9);
+  assert.equal(row.cells[7].textContent, "Passed");
+  assert.ok(row.classList.contains("valve-review"), "missing times flag the whole valve");
   await h.fill(field(h, "Closed (mA)"), "4.12");
   await h.fill(field(h, "Open (mA)"), "20.01");
-  await h.select(field(h, "Operation"), "Dual solenoid");
+  await h.select(field(h, "Operation"), "dual solenoids");
   await h.fill(field(h, "Positioner"), "POS-A");
   await h.fill(field(h, "Calibration note"), "Bench test.");
-  await h.click(h.button("Travel times"));
   assert.match(field(h, "Travel time note").value, /Open time missing/);
   await h.fill(field(h, "Travel time note"), "Check timer.");
   assert.equal(h.window.calls.length, 0);
@@ -2301,7 +2308,7 @@ test("valve table edits survive draft recovery, save, reset and closed revision 
   await r.click(r.query(".valve-actions .primary"));
   const saved = structuredClone(r.window.calls[0].payload);
   assert.equal(saved.runVersion, run.runVersion);
-  assert.deepEqual(saved.devices[0].valveReport, { positioner: "POS-A", operation: "Dual solenoid",
+  assert.deepEqual(saved.devices[0].valveReport, { positioner: "POS-A", operation: "dual solenoids",
     closedMa: "4.12", openMa: "20.01", calibrationNote: "Bench test complete.", travelNote: "Check timer." });
   assert.deepEqual(saved.devices[0].channels, original.devices[0].channels);
   assert.deepEqual(saved.graphTools, original.graphTools);
@@ -2310,7 +2317,6 @@ test("valve table edits survive draft recovery, save, reset and closed revision 
   assert.equal(field(r, "Closed (mA)").value, "4.12");
   await r.click(r.button("Restore automatic Closed (mA) for V-3501-Y"));
   assert.equal(field(r, "Closed (mA)").value, "4.06");
-  await r.click(r.button("Travel times"));
   await r.fill(field(r, "Travel time note"), "");
   await r.click(r.button("Save test run"));
   const edits = r.window.calls[1].payload.devices[0].valveReport;
@@ -2318,7 +2324,7 @@ test("valve table edits survive draft recovery, save, reset and closed revision 
   assert.equal(edits.travelNote, "");
   await r.settle();
   await r.configure({ project: { ...project, status: "closed" }, readOnly: true });
-  await r.click(r.button("Positioner calibration"));
+  assert.match(r.query(".valve-tables").textContent, /dual solenoids/);
   assert.equal(r.query(".valve-tables input, .valve-tables textarea, .valve-tables select"), null);
   assert.match(r.query(".valve-tables").textContent, /Bench test complete/);
 });
@@ -2386,4 +2392,25 @@ test("automatic valve cells follow the graph window, manual values remain fixed 
   await h.settle();
   await h.configure({ inspector: { id: "another-inspector", isAdmin: false } });
   assert.equal(h.query(".valve-tables input, .valve-tables textarea, .valve-tables select"), null);
+});
+
+test("the single summary keeps legacy dual-solenoid drafts and restores the correct automatic operation", async t => {
+  const run = valveRun();
+  run.devices[0].valveReport = { operation: "Dual solenoid", travelNote: "Timer verified." };
+  const h = await setup(t, { runs: [run] });
+  await h.click(h.query(".valve-toggle"));
+  const operation = '[aria-label="Operation for V-3501-Y"]';
+  assert.equal(h.query(operation).value, "dual solenoids");
+  await h.fill(h.query('[aria-label="Calibration note for V-3501-Y"]'), "Check complete.");
+  const stored = h.stored();
+  await h.unmount();
+  const r = await setup(t, { runs: [run] }, { stored });
+  await r.click(r.query(".valve-toggle"));
+  assert.equal(r.query(operation).value, "dual solenoids");
+  await r.click(r.button("Restore automatic Operation for V-3501-Y"));
+  assert.equal(r.query(operation).value, "NO - Spring load");
+  await r.click(r.button("Save test run"));
+  assert.deepEqual(structuredClone(r.window.calls[0].payload.devices[0].valveReport),
+    { travelNote: "Timer verified.", calibrationNote: "Check complete." });
+  await r.settle();
 });

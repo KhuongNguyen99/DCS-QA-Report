@@ -248,7 +248,7 @@ function reportWriter(doc, y) {
     if (!rows.length) return;
     const size = 8.2;
     const lineHeight = 11.3;
-    const padding = reviewRows ? 1.4 : compact ? 3 : 6;
+    const padding = reviewRows || compact ? 3 : 6;
     const widths = columns.map((column) => column.width);
     const textX = (x, index) => x + (columns[index].align === "center" ? widths[index] / 2 : padding);
     const cellLines = (value, column) => {
@@ -652,20 +652,20 @@ function valveSummary(writer, run, deviceGraphs) {
   if (!rows.length) return;
   writer.page("Valve summary");
   writer.paragraph(run.name + "  |  " + rows.length + (rows.length === 1 ? " valve" : " valves") +
-    "  |  Highlighted rows need review. Current review band: ±" + CURRENT_BAND.toFixed(2) + " mA from each target." +
+    "  |  NO = normally open. NC = normally closed." +
     (rows.some(row => row.manual) ? "  |  * Manual entry" : ""),
     { size: 8.5, gap: 4, color: COLOR.muted });
+  writer.paragraph("Automatic currents use the minimum and maximum -POS readings. Review highlighted rows. " +
+    "Current targets are 4 mA closed and 20 mA open (±" + CURRENT_BAND.toFixed(2) + " mA).",
+    { size: 8.5, gap: 10, color: COLOR.muted });
   const centered = (label, width) => ({ label, width, align: "center" });
   writer.table([
-    { label: "Valve", width: 93 }, centered("Opening time", 96), centered("Closing time", 96),
-    centered("Test result", 95), { label: "Note", width: WIDTH - 380 },
-  ], rows.map(r => r.timing), { caption: "Valve travel times", reviewRows: rows.map(r => r.timingFlag) });
-  writer.table([
-    { label: "Valve", width: 93 }, { label: "Positioner", width: 105 }, { label: "Operation", width: 93 },
-    centered("Closed · Min", 92), centered("Open · Max", 92), { label: "Note", width: WIDTH - 475 },
-  ], rows.map(r => r.calibration), {
-    caption: "Positioner calibration  |  Automatic values from -POS charts  |  Closed ~4 mA, open ~20 mA",
-    reviewRows: rows.map(r => r.calibrationFlag),
+    { label: "Valve", width: 58 }, { label: "Positioner", width: 78 }, { label: "Operation", width: 88 },
+    centered("Closed · Min", 62), centered("Open · Max", 62), centered("Opening", 51),
+    centered("Closing", 51), centered("Result", 56), { label: "Notes", width: WIDTH - 506 },
+  ], rows.map(row => row.cells), {
+    caption: "Positioner calibration and valve travel times",
+    reviewRows: rows.map(row => row.review),
   });
 }
 

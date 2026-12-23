@@ -6,7 +6,7 @@ import { applicableChannel, isNotApplicable, isValve, isValvePositioner, valveRo
 import { VALVE_FIELDS, valveFieldError } from "./valve-edits.js";
 
 // Resolve against original graph identities, just as for an approved export.
-// Only positioners need plotted samples for the two summary tables.
+// Only positioners need plotted samples for the summary table.
 function previewRows(run, devices, entries, rangeFor) {
   const charts = new Map(devices.map(device => [device, []]));
   for (const entry of entries) {
@@ -35,13 +35,15 @@ function ValveField({ row, field, onChange, disabled }) {
   const { label, limit, choices, current, note } = VALVE_FIELDS[field];
   const name = label + " for " + device.name;
   const manual = Object.hasOwn(device.valveReport || {}, field);
-  const value = manual ? device.valveReport[field] : auto[field];
+  const value = row.values[field];
   const issue = manual && valveFieldError(field, value);
   const props = {
     value, disabled, "aria-label": name, "aria-invalid": Boolean(issue),
     onChange: event => onChange(device.id, field, event.target.value),
   };
-  return <td data-label={label} className={manual ? "valve-manual" : ""}>
+  if (note && !onChange && !value) return null;
+  return <div className={manual ? "valve-manual" : ""}>
+    {note && <span className="valve-note-label">{field === "travelNote" ? "Travel" : "Calibration"}</span>}
     {!onChange ? <span>{value || "—"}{manual && <small>Manual</small>}</span> :
       choices ? <select {...props}>{choices.map(item => <option key={item}>{item}</option>)}</select> :
       note ? <textarea {...props} rows={2} maxLength={limit} placeholder="Add a note" /> :
@@ -52,13 +54,12 @@ function ValveField({ row, field, onChange, disabled }) {
       {auto[field] && <span>{auto[field]}{current ? " mA" : ""}</span>}
     </div>}
     {issue && <small role="alert">{issue}</small>}
-  </td>;
+  </div>;
 }
 
-const calibrationFields = ["positioner", "operation", "closedMa", "openMa", "calibrationNote"];
+const calibrationFields = ["positioner", "operation", "closedMa", "openMa"];
 export default function ValveTables({ run, entries, rangeFor, onChange, disabled, onSave, closed }) {
   const [expanded, setExpanded] = useState(false);
-  const [travel, setTravel] = useState(false);
   const devices = (run.devices || []).filter(device => isValve(device) && !isNotApplicable(device.status)
     && (!device.channels.length || device.channels.some(applicableChannel)));
   if (!devices.length) return null;
@@ -67,42 +68,46 @@ export default function ValveTables({ run, entries, rangeFor, onChange, disabled
     try { rows = previewRows(run, devices, entries, rangeFor); }
     catch (failure) { error = failure.message; }
   }
-  const fields = travel ? ["travelNote"] : calibrationFields;
-  const title = travel ? "Valve travel times" : "Positioner calibration";
   return <section className="valve-tables" aria-label="Valve summary">
     <button type="button" className="valve-toggle" aria-expanded={expanded}
       onClick={() => setExpanded(!expanded)}>
-      <span>Valve calibration and notes</span>
+      <span>Valve calibration, travel times and notes</span>
       <span>{devices.length} {devices.length === 1 ? "valve" : "valves"} · {expanded ? "Hide" : onChange ? "View / edit" : "View"}</span>
     </button>
     {expanded && <div className="valve-body">
       <div className="valve-actions">
-        <div role="group" aria-label="Valve tables">
-          <button type="button" aria-pressed={!travel} onClick={() => setTravel(false)}>Positioner calibration</button>
-          <button type="button" aria-pressed={travel} onClick={() => setTravel(true)}>Travel times</button>
+        <div>
+          <p>NO = normally open. NC = normally closed. Auto uses the lowest and highest visible -POS readings.
+            {" "}Targets are 4 mA closed and 20 mA open.</p>
+          <p>{onChange ? "Edit times in Graph tools. Save the test run to keep your changes."
+            : closed ? "This revision is closed. Start a new revision to edit this table." : "This table is read-only."}</p>
         </div>
-        {onSave && <button type="button" className="button primary" aria-label="Save test run from valve tables" disabled={disabled} onClick={onSave}>Save test run</button>}
+        {onSave && <button type="button" className="button primary" aria-label="Save test run from valve summary"
+          disabled={disabled} onClick={onSave}>Save test run</button>}
       </div>
-      <p>{travel ? "Times come from Graph tools. Edit the note for each valve here."
-        : "Auto uses the lowest and highest readings in the visible -POS chart. Closed is about 4 mA. Open is about 20 mA."}
-        {" "}{onChange ? "Edits apply to the report only. Save the test run to keep changes."
-          : closed ? "This revision is closed. Start a new revision to edit these tables." : "These tables are read-only."}</p>
       {error ? <p role="alert">{error}</p> :
         <div className="valve-scroll">
-          <table aria-label={title} className={travel ? "travel-table" : "calibration-table"}>
-            <thead><tr><th scope="col">Valve</th>
-              {travel && <><th scope="col">Opening</th><th scope="col">Closing</th><th scope="col">Result</th></>}
-              {fields.map(key => <th key={key} scope="col">{VALVE_FIELDS[key].label}</th>)}
+          <table aria-label="Positioner calibration and valve travel times">
+            <thead><tr>
+              <th scope="col">Valve</th>
+              {calibrationFields.map(key => <th key={key} scope="col">{VALVE_FIELDS[key].label}</th>)}
+              <th scope="col">Opening</th><th scope="col">Closing</th><th scope="col">Result</th><th scope="col">Notes</th>
             </tr></thead>
-            <tbody>{rows.map(row => {
-              const review = travel ? row.timingFlag : row.calibrationFlag;
-              return <tr key={row.device.id} className={review ? "valve-review" : ""}>
-                <th scope="row">{row.device.name}{review && <small>Review</small>}</th>
-                {travel && <><td data-label="Opening">{row.timing[1]}</td><td data-label="Closing">{row.timing[2]}</td>
-                  <td data-label="Result">{row.timing[3]}</td></>}
-                {fields.map(field => <ValveField key={field} field={field} row={row} onChange={onChange} disabled={disabled} />)}
-              </tr>;
-            })}</tbody>
+            <tbody>{rows.map(row => (
+              <tr key={row.device.id} className={row.review ? "valve-review" : ""}>
+                <th scope="row">{row.device.name}{row.review && <small>Review</small>}</th>
+                {calibrationFields.map(field => <td key={field} data-label={VALVE_FIELDS[field].label}>
+                  <ValveField field={field} row={row} onChange={onChange} disabled={disabled} />
+                </td>)}
+                <td data-label="Opening">{row.opening}</td>
+                <td data-label="Closing">{row.closing}</td>
+                <td data-label="Result">{row.status}</td>
+                <td data-label="Notes"><div className="valve-notes">
+                  <ValveField field="calibrationNote" row={row} onChange={onChange} disabled={disabled} />
+                  <ValveField field="travelNote" row={row} onChange={onChange} disabled={disabled} />
+                </div></td>
+              </tr>
+            ))}</tbody>
           </table>
         </div>}
     </div>}

@@ -1,5 +1,5 @@
 import { normalizePronetaStatus } from "./proneta-parser.js";
-import { valveFieldError } from "./valve-edits.js";
+import { defaultValveOperation, valveFieldError, valveOperation } from "./valve-edits.js";
 import { getDeviceTestStatus } from "./test-device-results.js";
 import { formatSourceTime } from "./test-chart.js";
 
@@ -51,10 +51,8 @@ export function valveRows(devices, chartsByDevice) {
     const tag = tagOf(device.name);
     if (!isValve(device)) continue;
     const edits = device.valveReport || {};
-    const operation = tag === "V-3501-Y" ? "Normally open" :
-      tag === "V-3511" || tag === "V-3541" ? "Dual solenoid" : "Opens on FB rise";
-    const normallyOpen = (edits.operation ?? operation) === "Normally open";
-    const dual = (edits.operation ?? operation) === "Dual solenoid";
+    const operation = defaultValveOperation(tag);
+    const selected = valveOperation(edits.operation) ?? operation;
     const charts = chartsByDevice.get(device) || [];
     const measurements = charts.flatMap(c => c.measurements);
     const positions = charts.filter(c => isValvePositioner(device, c.series));
@@ -80,8 +78,8 @@ export function valveRows(devices, chartsByDevice) {
         return { duration: missing };
       }
       const { start, end } = result;
-      const rise = dual || open !== normallyOpen;
-      const expectedTag = tag + (dual ? "-" + label.toUpperCase() : "") + "-FB";
+      const rise = selected.dual || open !== selected.normallyOpen;
+      const expectedTag = tag + (selected.dual ? "-" + label.toUpperCase() : "") + "-FB";
       if (start.deviceId !== device.id || tagOf(start.sourceGraphName) !== expectedTag ||
           start.sourceUnit?.toLowerCase() !== "v" || !(rise ? start.value > 0.25 : start.value < 0.2))
         timing.push(label + " feedback mismatch.");
@@ -100,21 +98,28 @@ export function valveRows(devices, chartsByDevice) {
     }
     const auto = {
       positioner: positions.length === 1 ? positions[0].series.name : "",
-      operation, closedMa: range.closedMa, openMa: range.openMa,
+      operation: operation.label, closedMa: range.closedMa, openMa: range.openMa,
       travelNote: timing.join(" "), calibrationNote: calibration.join(" "),
     };
+    const values = { ...auto, ...edits, operation: selected.label };
     // Notes may be replaced or cleared. Review highlighting stays tied to the checks.
     function cell(key, unit = "") {
-      const value = (edits[key] ?? auto[key]).trim();
+      const value = values[key].trim();
       if (!value) return unit || key === "positioner" ? missing : "";
       return value + unit + (Object.hasOwn(edits, key) ? " *" : "");
     }
+    const calibrationNote = cell("calibrationNote");
+    const travelNote = cell("travelNote");
+    const notes = [
+      calibrationNote && "Calibration — " + calibrationNote,
+      travelNote && "Travel — " + travelNote,
+    ].filter(Boolean).join("\n");
     rows.push({
-      device, auto, manual: Object.keys(edits).length > 0,
-      timingFlag: timing.length > 0, calibrationFlag: calibration.length > 0,
-      timing: [device.name, open.duration, close.duration, status, cell("travelNote")],
-      calibration: [device.name, cell("positioner"), cell("operation"),
-        cell("closedMa", " mA"), cell("openMa", " mA"), cell("calibrationNote")],
+      device, auto, values, manual: Object.keys(edits).length > 0,
+      review: timing.length > 0 || calibration.length > 0,
+      opening: open.duration, closing: close.duration, status,
+      cells: [device.name, cell("positioner"), cell("operation"), cell("closedMa", " mA"),
+        cell("openMa", " mA"), open.duration, close.duration, status, notes],
     });
   }
   return rows;

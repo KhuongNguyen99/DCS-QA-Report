@@ -1957,12 +1957,16 @@ test("valve PDF shows 13 travel and calibration rows, correct feedback direction
     const pdf = await pdfContent(await createTestReportPdf({ state }));
     const index = pdf.pages.findIndex(p => p.includes("Valve summary"));
     const page = pdf.pages[index];
-    assert.match(page, /Valve travel times/);
-    assert.match(page, /Positioner calibration/);
-    assert.match(page, /V-3501-Y\n1 s\n1 s\nPassed/);
-    assert.match(page, /V-3571-Y\n<1 s\n3 s/);
-    assert.match(page, /Normally open\n4.00 mA\n19.98 mA\nLater reading: 4.00 mA/);
-    assert.match(page, /V-3541-POS\nDual solenoid\n4.07 mA\n19.80 mA/);
+    assert.match(page, /Positioner calibration and valve travel times/);
+    assert.equal(page.match(/^Valve$/gm).length, 1, "one header for both sets of readings");
+    assert.equal(page.match(/^V-[\d#Y-]+$/gm).length, 13, "one row per valve");
+    assert.match(page, /V-3501-Y\nV-3501-Y-POS\nNO - Spring load\n4.00 mA\n19.98 mA\n1 s\n1 s\nPassed\nCalibration - Later reading: 4.00 mA/);
+    assert.match(page, /V-3571-Y-POS\nNC - Spring load\n4.07 mA\n19.80 mA\n<1 s\n3 s/);
+    for (const tag of ["V-3511", "V-3541"]) {
+      assert.ok(page.includes(tag + "-POS\ndual solenoids\n4.07 mA\n19.80 mA\n2 s\n3 s\nPassed"));
+      assert.ok(page.includes(tag + "-Y-POS\nNC - Spring load"));
+    }
+    assert.equal(page.match(/dual solenoids/g).length, 2);
     assert.match(page, /V-3571#2-POS/);
     assert.doesNotMatch(page, /mismatch|unavailable|outside band/);
     assert.equal(pdfFilledRectangles(pdf.streams[index]).filter(r => r.color[0] === 1 && r.color[2] < 0.8).length, 1);
@@ -2011,13 +2015,13 @@ test("positioner calibration uses actual minimum and maximum chart samples indep
     };
     const full = await summary({});
     assert.match(full, /Closed · Min Open · Max/);
-    assert.match(full, /V-3501-POS Opens on FB rise 3.98 mA 20.04 mA/);
-    assert.match(full, /V-3501-Y-POS Normally open 4.05 mA 19.99 mA/);
-    assert.match(full, /V-3561-POS Opens on FB rise - - No valid current readings in range/);
+    assert.match(full, /V-3501-POS NC - Spring load 3.98 mA 20.04 mA/);
+    assert.match(full, /V-3501-Y-POS NO - Spring load 4.05 mA 19.99 mA/);
+    assert.match(full, /V-3561-POS NC - Spring load - - - - Passed Calibration - No valid current readings in range/);
     assert.doesNotMatch(full, /outside band/);
     const cropped = await summary({ [run.id]: { [run.devices[0].id]: {startMs, endMs:startMs + 15000} } });
-    assert.match(cropped, /V-3501-POS Opens on FB rise 4.07 mA 19.80 mA/);
-    assert.match(cropped, /V-3501 2 s 3 s Passed/);
+    assert.match(cropped, /V-3501-POS NC - Spring load 4.07 mA 19.80 mA/);
+    assert.match(cropped, /19.80 mA 2 s 3 s Passed/);
     assert.deepEqual(state, original);
   });
 });
@@ -2035,14 +2039,30 @@ test("manual valve report values and notes appear in the selected PDF without ch
     const page = pdf.pages.findIndex(p => p.includes("Valve summary"));
     const summary = pdf.pages[page].replace(/\s+/g, " ");
     assert.match(summary, /\* Manual entry/);
-    assert.match(summary, /V-3501 2 s 3 s Passed Repeatable stroke\. \*/);
-    assert.match(summary, /POS-A \* Opens on FB rise 4.11 mA \* 20.03 mA \* Bench check complete\. \*/);
-    assert.match(summary, /Normally open 4.00 mA 19.98 mA/);
+    assert.match(summary, /V-3501 POS-A \* NC - Spring load 4.11 mA \* 20.03 mA \* 2 s 3 s Passed/);
+    assert.match(summary, /Calibration - Bench check complete\. \* Travel - Repeatable stroke\. \*/);
+    assert.match(summary, /NO - Spring load 4.00 mA 19.98 mA/);
     assert.doesNotMatch(summary, /Later reading/);
-    assert.match(summary, /18.50 mA \* Open current outside band/);
+    assert.match(summary, /18.50 mA \* 2 s 3 s Passed Calibration - Open current outside band/);
     assert.equal(pdfFilledRectangles(pdf.streams[page]).filter(r => r.color[0] === 1 && r.color[2] < 0.8).length, 2);
     assert.deepEqual(state, before);
     normal.valveReport.closedMa = "oops";
     await assert.rejects(createTestReportPdf({ state }), /Enter a number in mA/);
+  });
+});
+
+test("legacy operation labels export in the combined table without reclassifying feedback or modifying saved runs", async () => {
+  await withFonts(async () => {
+    const state = valveFixture(["V-3511", "V-3541", "V-3501-Y", "V-3501", "V-3521"]);
+    const oldLabels = ["Dual solenoid", "Dual solenoid", "Normally open", "Normally closed", "Opens on FB rise"];
+    state.testRuns[0].devices.forEach((device, i) => { device.valveReport = { operation: oldLabels[i] }; });
+    const before = structuredClone(state);
+    const pdf = await pdfContent(await createTestReportPdf({ state }));
+    const summary = pdf.pages.find(p => p.includes("Valve summary")).replace(/\s+/g, " ");
+    assert.equal(summary.match(/dual solenoids \*/g).length, 2);
+    assert.equal(summary.match(/NC - Spring load \*/g).length, 2);
+    assert.match(summary, /V-3501-Y-POS NO - Spring load \*/);
+    assert.doesNotMatch(summary, /(?:NO|NC) - dual|mismatch|Opens on FB rise|Dual solenoid/);
+    assert.deepEqual(state, before);
   });
 });
