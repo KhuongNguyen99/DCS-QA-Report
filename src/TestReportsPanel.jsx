@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ContinuationImport, ContinuationHistory } from "./ContinuationImport.jsx";
 import Icon from "./Icons.jsx";
 import { revisionNumber } from "./domain.js";
 import PhotoGallery from "./PhotoGallery.jsx";
@@ -870,6 +871,14 @@ function ScopedTestReportsPanel({
     } catch (e) { setError(e.message); }
     finally { busyRef.current = false; setBusy(""); }
   }
+  async function replaceReadings(data) {
+    if (draftRef.current || blocked || busyRef.current || graphEditorDirty || setupDirty || !selectedRun
+      || !canEdit(selectedRun) || selectedRun.id !== data.id || selectedRun.runVersion !== data.runVersion) return;
+    busyRef.current = true; setBusy("replace"); setError("");
+    try { await onSave(data, project.revision); }
+    catch (e) { setError(e.message); }
+    finally { busyRef.current = false; setBusy(""); }
+  }
   async function remove(run) {
     if (!canEdit(run) || blocked || setupDirty || graphEditorDirty || busyRef.current || !confirmsRun(run)) return;
     busyRef.current = true; setBusy("delete"); setError("");
@@ -989,6 +998,10 @@ function ScopedTestReportsPanel({
         <button type="button" className="button primary" disabled={blocked || project.status !== "closed"} onClick={() => onExport(selectedRun?.id)}><Icon name="download" />{exportProgress ? "Exporting…" : "Export test PDF"}</button>
       </div>
     </div>}
+    {!draft && selectedRun && canEdit(selectedRun) && selectedRun.devices.some(d => getDeviceTestStatus(d) === "Not tested") &&
+      <ContinuationImport key={JSON.stringify([project.walkdownId, project.revision, selectedRun.id, selectedRun.runVersion])}
+        run={selectedRun} disabled={blocked || setupDirty || graphEditorDirty} save={replaceReadings} />}
+    {!draft && selectedRun?.deviceReplacements?.length > 0 && <ContinuationHistory run={selectedRun} />}
     {!draft && selectedRun && <PhotoGallery key={`${selectedRun.id}:${project.revision}`}
       run={selectedRun} revision={project.revision} skidName={project.skidName} readOnly={!canEdit(selectedRun)} pending={blocked}
       getPhotoUrl={getPhotoUrl} onAddPhoto={onAddSetupPhoto} onUpdatePhoto={onUpdateSetupPhoto}
