@@ -1915,3 +1915,79 @@ test("malformed saved graph tools are rejected before fonts or private setup pho
     assert.equal(accessed, false);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+function valveFixture(tags) {
+  const state = closedState(), run = state.testRuns[0];
+  const template = run.devices[1].channels[0];
+  run.devices = [];
+  run.graphTools = emptyGraphTools();
+  for (const tag of tags) {
+    const normallyOpen = tag === "V-3501-Y", dual = ["V-3511", "V-3541"].includes(tag);
+    const id = "device-" + tag;
+    function channel(suffix, unit, events) {
+      const name = tag + suffix;
+      return { ...template, id: name, symbolicName: name, role: unit === "V" ? "Feedback" : "Positioner",
+        series: [{ name, id: name + "-trace", unit, kind: "analog", points: events.map(([s, value], i) => ({
+          timeMs: startMs + s * 1000, time: "Source " + s, value, valid: true, rawValue: value + " " + unit,
+          previousValue: i ? events[i - 1][1] : (unit === "V" ? 0 : normallyOpen ? 20 : 4),
+          sourceRow: 20 + i, sourceId: "source-log",
+        })) }] };
+    }
+    const fb = dual ? [channel("-OPEN_FB", "V", [[1, 0.3]]), channel("-CLOSE_FB", "V", [[12, 0.3]])]
+      : [channel("_FB", "V", [[1, 0.3], [12, 0]])];
+    const events = normallyOpen ? [[2, 4], [13, 19.98], [30, 4]] : [[tag === "V-3571-Y" ? 1 : 3, 19.8], [15, 4.07]];
+    const device = { name: tag, id, status: "Passed", channels: [...fb, channel("-POS", "mA", events)] };
+    run.devices.push(device);
+    const entries = deviceGraphEntries(device), graphKey = entries.at(-1).key;
+    run.graphTools.graphs.push({ deviceId: id, graphKey, measurements: [true,false].map(open => {
+      const rise = dual || open !== normallyOpen;
+      return { name: open ? "Open Time" : "Close Time", unit: "s", id: open ? "open" : "close",
+        start: { kind: "trigger", deviceId: id, graphKey: entries[dual && !open ? 1 : 0].key,
+          operator: rise ? ">" : "<", threshold: rise ? 0.25 : 0.2 },
+        end: createPointEndpoint(run, id, graphKey, open !== normallyOpen ? 0 : 1) };
+    }) });
+  }
+  return state;
+}
+
+test("valve PDF shows 13 travel and calibration rows, correct feedback directions, and one reset warning", async () => {
+  await withFonts(async () => {
+    const state = valveFixture(["V-3501","V-3501-Y","V-3511","V-3511-Y","V-3521","V-3531","V-3541",
+      "V-3541-Y","V-3551","V-3561","V-3571-Y","V-3571#1","V-3571#2"]);
+    const pdf = await pdfContent(await createTestReportPdf({ state }));
+    const index = pdf.pages.findIndex(p => p.includes("Valve summary"));
+    const page = pdf.pages[index];
+    assert.match(page, /Valve travel times/);
+    assert.match(page, /Positioner calibration/);
+    assert.match(page, /V-3501-Y\n1 s\n1 s\nPassed/);
+    assert.match(page, /V-3571-Y\n<1 s\n3 s/);
+    assert.match(page, /Normally open\n4.00 mA\n19.98 mA\nLater reading: 4.00 mA/);
+    assert.match(page, /V-3541-POS\nDual solenoid\n4.07 mA\n19.80 mA/);
+    assert.match(page, /V-3571#2-POS/);
+    assert.doesNotMatch(page, /mismatch|unavailable|outside band/);
+    assert.equal(pdfFilledRectangles(pdf.streams[index]).filter(r => r.color[0] === 1 && r.color[2] < 0.8).length, 1);
+  });
+});
+
+test("valve summary flags unresolved, ambiguous, failed, reversed and out-of-band measurements", async () => {
+  await withFonts(async () => {
+    const state = valveFixture(["V-3501","V-3521","V-3561"]), run = state.testRuns[0];
+    const [first, second, third] = run.graphTools.graphs;
+    first.measurements[0].start.operator = "<";
+    first.measurements[0].start.threshold = 0.2;
+    first.measurements[1].start.operator = ">";
+    first.measurements[1].start.threshold = 0.25;
+    run.devices[1].channels.at(-1).series[0].points[0].value = 18.4;
+    second.measurements[0].end.value = 18.4;
+    second.measurements.pop();
+    third.measurements.push({...third.measurements[0],id:"repeat"});
+    run.devices[2].manualStatus = "Failed";
+    const pdf = await pdfContent(await createTestReportPdf({state}));
+    const summary = pdf.pages.find(p => p.includes("Valve summary")).replace(/\s+/g," ");
+    assert.match(summary,/Open time unresolved/);
+    assert.match(summary,/Close feedback mismatch/);
+    assert.match(summary,/Open current outside band/);
+    assert.match(summary,/Close time missing/);
+    assert.match(summary,/Device failed. Open time ambiguous/);
+  });
+});

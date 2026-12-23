@@ -1,3 +1,4 @@
+import { valveRows, CURRENT_BAND } from "./valve-summary.js";
 import { jsPDF } from "jspdf";
 import { revisionNumber } from "./domain.js";
 import { normalizePronetaStatus } from "./proneta-parser.js";
@@ -251,11 +252,11 @@ function reportWriter(doc, y) {
     }
     y += gap;
   }
-  function table(columns, rows, { compact = false, caption = "" } = {}) {
+  function table(columns, rows, { compact = false, caption = "", reviewRows = false } = {}) {
     if (!rows.length) return;
     const size = 8.2;
     const lineHeight = 11.3;
-    const padding = compact ? 3 : 6;
+    const padding = reviewRows ? 1.4 : compact ? 3 : 6;
     const widths = columns.map((column) => column.width);
     const textX = (x, index) => x + (columns[index].align === "center" ? widths[index] / 2 : padding);
     const cellLines = (value, column) => {
@@ -306,8 +307,13 @@ function reportWriter(doc, y) {
         }
         const count = Math.min(totalLines - offset, available);
         let x = PAGE.margin;
+        const flagged = reviewRows && Boolean(row.at(-1));
+        if (flagged) {
+          doc.setFillColor(255, 239, 198);
+          doc.rect(PAGE.margin, y, WIDTH, count * lineHeight + padding * 2, "F");
+        }
         cells.forEach((lines, index) => {
-          textStyle(doc, size, false, resultColor(row[index]));
+          textStyle(doc, size, false, flagged && index === row.length - 1 ? [133, 61, 9] : resultColor(row[index]));
           lines.slice(offset, offset + count).forEach((line, lineIndex) =>
             doc.text(line, textX(x, index), y + padding + size + lineIndex * lineHeight, { align: columns[index].align || "left" }));
           x += widths[index];
@@ -649,6 +655,24 @@ function runSummary(writer, run) {
   ]));
 }
 
+function valveSummary(writer, run, deviceGraphs) {
+  const rows = valveRows(run.devices, deviceGraphs);
+  if (!rows.length) return;
+  writer.page("Valve summary");
+  writer.paragraph(run.name + "  |  " + rows.length + (rows.length === 1 ? " valve" : " valves") +
+    "  |  Highlighted rows need review. Current review band: ±" + CURRENT_BAND.toFixed(2) + " mA from each target.",
+    { size: 8.5, gap: 4, color: COLOR.muted });
+  const centered = (label, width) => ({ label, width, align: "center" });
+  writer.table([
+    { label: "Valve", width: 93 }, centered("Opening time", 96), centered("Closing time", 96),
+    centered("Test result", 95), { label: "Note", width: WIDTH - 380 },
+  ], rows.map(r => r.timing), { caption: "Valve travel times", reviewRows: true });
+  writer.table([
+    { label: "Valve", width: 93 }, { label: "Positioner", width: 105 }, { label: "Operation", width: 93 },
+    centered("Closed (~4 mA)", 92), centered("Open (~20 mA)", 92), { label: "Note", width: WIDTH - 475 },
+  ], rows.map(r => r.calibration), { caption: "Positioner calibration at the end of each stroke", reviewRows: true });
+}
+
 function runAppendices(writer, run) {
   if (run.unassignedChannels?.length) {
     writer.page(`${run.name || "Test run"} - Unassigned channels`);
@@ -847,6 +871,7 @@ export async function createTestReportPdf({ state, runId = null, backend, timeRa
     onProgress(`Building ${run.name || "test run"}...`);
     configuredSettings(writer, run, runs.length > 1);
     runSummary(writer, run);
+    valveSummary(writer, run, deviceGraphs);
     await runSetup(writer, doc, run, backend, onProgress);
     for (const device of run.devices) {
       const deviceName = getDeviceDisplayName(device, run.graphTools);
