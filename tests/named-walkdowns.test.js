@@ -298,7 +298,8 @@ test("named skid migration preserves legacy evidence, isolates reports, and clos
     const current = upgradedList.walkdowns.find((w) => w.id === prior.id);
     for (const key of Object.keys(prior)) assert.deepEqual(current[key], prior[key]);
     assert.equal(current.status, "draft");
-    assert.equal(current.contentVersion, 1);
+    assert.equal(current.contentVersion, 2, "adding the plates invalidates any open approval review once");
+    assert.equal((await state(prior.id)).records.length, 47);
   }
   assert.deepEqual((await state(legacy)).photos, beforeEquipmentState.photos);
   await db.exec("reset role");
@@ -308,7 +309,7 @@ test("named skid migration preserves legacy evidence, isolates reports, and clos
   );
 });
 
-test("fresh installation creates 39 empty records only after manual skid naming", async (t) => {
+test("fresh installation creates 47 empty records only after manual skid naming", async (t) => {
   const fresh = await PGlite.create();
   await fresh.exec(setup);
   await fresh.exec(schema);
@@ -333,11 +334,11 @@ test("fresh installation creates 39 empty records only after manual skid naming"
         newReport.id,
       ])
     ).rows[0].result.records.length,
-    39,
+    47,
   );
   await fresh.exec("reset role");
   await fresh.exec(verification);
   t.diagnostic(
-    "PASS: clean installation starts with no unnamed report and creates exactly 39 fresh records per manually named skid.",
+    "PASS: clean installation starts with no unnamed report and creates exactly 47 fresh records per manually named skid.",
   );
 });

@@ -4,25 +4,28 @@ select
   (select count(*) from public.qa_targets where kind = 'device') as devices_expected_28,
   (select count(*) from public.qa_targets where kind = 'terminal') as terminals_expected_8,
   (select count(*) from public.qa_targets where kind = 'equipment') as equipment_expected_3,
+  (select count(*) from public.qa_targets where kind = 'access-plate') as access_plates_expected_8,
   (select count(*) from public.qa_walkdowns) as named_or_legacy_walkdowns,
   (select not public from storage.buckets where id = 'qa-evidence') as private_bucket_expected_true,
   (select active and is_admin from public.qa_inspectors where email = 'khuong@jeevyfabrication.com') as admin_enabled_expected_true;
 
--- Each existing walkdown has 39 records and revision >= 1. A fresh install has
--- no walkdowns until an inspector manually creates one. Legacy data is retained
+-- Each draft has 47 records. Closed reports retain their original catalog.
+-- New installs have no walkdowns until an inspector creates one. Legacy data is retained
 -- in Unassigned skid until renamed; existing report numbers are preserved.
 select w.id, w.skid_name, w.name_required, w.revision, w.status, w.content_version,
   w.checked_by_name, w.checked_by_recorded_at, w.checked_by_recorded_by,
   w.closed_at, w.closed_by_name, w.updated_at,
-  count(r.key) as records_expected_39
+  count(r.key) as inspection_records
 from public.qa_walkdowns w left join public.qa_records r on r.walkdown_id = w.id
  group by w.id order by w.created_at;
 -- Expected: exactly these three equipment rows with NULL terminal.
 select key, kind, terminal, label from public.qa_targets where kind = 'equipment' order by key;
 -- Expected: zero rows. This catches missing/extra equipment rows and records.
 select w.id as walkdown_with_incomplete_catalog
-from public.qa_walkdowns w left join public.qa_records r on r.walkdown_id = w.id
-group by w.id having count(r.key) <> 39;
+from public.qa_walkdowns w
+left join public.qa_report_revisions a on a.walkdown_id = w.id and a.revision = w.revision
+where (select count(*) from public.qa_records r where r.walkdown_id = w.id)
+  is distinct from case when w.status = 'closed' then jsonb_array_length(a.snapshot->'records') else 47 end;
 select key as unexpected_equipment_target from public.qa_targets
 where kind = 'equipment' and (key, label, terminal) is distinct from
   (case key when 'equipment:control-box' then key when 'equipment:solenoid-box' then key

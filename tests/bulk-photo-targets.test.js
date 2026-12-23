@@ -33,7 +33,7 @@ test("bulk manual entry resolves all canonical targets and explicit terminal sho
 });
 
 test("bulk search offers partial and legacy names without silently accepting them", () => {
-  assert.equal(findBulkTargets("", targets).length, 39);
+  assert.equal(findBulkTargets("", targets).length, 47);
   assert.equal(findBulkTargets("v3541", targets)[0].key, "device:V-3541");
   assert.deepEqual(
     findBulkTargets("OV-3541F", targets).map((target) => target.key),
@@ -107,6 +107,15 @@ test("multiple labels and incomplete numbered families never pick a tied candida
   const ranked = suggestions("V-3S41 V-35I1 TH-3541");
   assert.deepEqual(ranked.map((match) => match.confidence), ["exact", "possible", "possible"]);
   assert.equal(getBulkSuggestion([...ranked].reverse())?.key, "device:TH-3541");
+});
+
+test("access plates accept AP names and reject ambiguous or out-of-range labels", () => {
+  for (let n = 1; n <= 8; n++) {
+    const key = `access-plate:AP${n}`;
+    assert.equal(resolveBulkTarget(`ap${n}`, targets)?.key, key);
+    assert.equal(chosen(`Access plate AP-${n}`), key);
+  }
+  for (const text of ["AP0", "AP9", "AP10", "AP1A", "CAP2", "AP1 AP2"]) assert.equal(chosen(text), null);
 });
 
 test("terminal and equipment OCR requires explicit bounded labels", () => {

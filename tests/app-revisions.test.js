@@ -1346,3 +1346,56 @@ test("Report history offers one approved test run or an explicit combined PDF, e
   assert.equal(h.window.downloads.length, 2);
   assert.equal(h.server.state.testRuns[0].name, "Live draft");
 });
+
+test("AP1–AP8 open independent records on the clean map, in the overview and in report coverage", async t => {
+  const h = await setup(t);
+  await h.nav("Conduit layout");
+  assert.match(h.document.querySelector(".map-stage img").src, /conduit-layout\.png$/);
+  const pins = [...h.document.querySelectorAll(".map-stage .map-plate")];
+  assert.deepEqual(pins.map(pin => pin.textContent), ["AP1", "AP2", "AP3", "AP4", "AP5", "AP6", "AP7", "AP8"]);
+  assert.equal(h.document.querySelectorAll(".map-stage .map-pin").length, 19);
+  assert.equal(pins[0].style.left, pins[1].style.left);
+  assert.ok(parseFloat(pins[0].style.top) < parseFloat(pins[1].style.top));
+  assert.ok(pins.slice(1).every((pin, i) => parseFloat(pin.style.left) <= parseFloat(pins[i].style.left)));
+  for (const pin of pins) {
+    const id = pin.textContent;
+    await h.click(pin);
+    const modal = h.document.querySelector("dialog[open]");
+    assert.equal(modal.querySelector("h2").textContent, `Access plate ${id}`);
+    assert.ok(modal.querySelector(`textarea[id="comment-access-plate:${id}"]`));
+    assert.ok(h.button("Take photos", modal));
+    assert.ok(h.button("Mark complete", modal).disabled);
+    if (id === "AP2") await h.click(modal.querySelector('[aria-label="Passed quality for Access plate AP2"]'));
+    await h.click(h.button("Close dialog", modal));
+  }
+  assert.deepEqual(h.server.calls, [{ kind: "setQuality", revision: 7, key: "access-plate:AP2", quality: "good" }]);
+  h.server.state.photos.push({ ...h.server.state.photos[0], id: "plate", recordKey: "access-plate:AP2" });
+  h.server.state.records.find(r => r.key === "access-plate:AP2").complete = true;
+  await h.notify();
+  assert.ok(h.button("Open Access plate AP2, complete").classList.contains("done"));
+  assert.ok(!h.button("Open Access plate AP1").classList.contains("done"));
+  const progress = h.document.querySelector('progress[aria-label="Overall inspection completion"]');
+  assert.equal(progress.max, 47);
+  assert.equal(progress.value, 1);
+  await h.nav("QC overview");
+  const filter = h.document.querySelector('option[value="access-plate"]').parentElement;
+  await h.window.act(async () => {
+    filter.value = "access-plate";
+    filter.dispatchEvent(new h.window.Event("change", { bubbles: true }));
+  });
+  assert.equal(h.document.querySelectorAll("tbody tr").length, 8);
+  await h.nav("Report");
+  assert.equal([...h.document.querySelectorAll(".coverage-row strong")].filter(el => el.textContent.startsWith("Access plate ")).length, 8);
+});
+
+test("a closed pre-plate report retains its original inspection count and layout", async t => {
+  const h = await setup(t, { closed: true });
+  h.server.state.records = h.server.state.records.filter(row => !row.key.startsWith("access-plate:"));
+  h.server.state.catalog = h.server.state.records.map(({ key }) => ({ key }));
+  await h.notify();
+  await h.nav("Conduit layout");
+  assert.equal(h.document.querySelectorAll(".map-plate").length, 0);
+  assert.equal(h.document.querySelector('progress[aria-label="Overall inspection completion"]').max, 39);
+  await h.nav("QC overview");
+  assert.equal(h.document.querySelectorAll("tbody tr").length, 39);
+});

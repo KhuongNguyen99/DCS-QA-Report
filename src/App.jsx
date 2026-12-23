@@ -32,7 +32,6 @@ import { testTimeRangeScope, readTestTimeRanges, inheritTestTimeRanges } from ".
 import { testGraphOrderScope, readTestGraphOrders, inheritTestGraphOrders } from "./test-graph-order.js";
 
 const EMPTY = { records: [], photos: [], comments: [], testRuns: [], inspector: null };
-const TARGETS = inspectionTargets(schedule);
 const TITLES = {
   layout: "Conduit layout",
   devices: "QC overview",
@@ -303,7 +302,17 @@ function App() {
   const hasDraftComments = Object.entries(drafts)
     .some(([key, value]) => key.startsWith(draftPrefix) && value.trim());
   const totals = inspectionProgress(schedule.devices, schedule.groups, state, schedule.equipment);
-  const completedTargets = totals.devices + totals.terminals + totals.equipment;
+  // Keep older approvals on the inspection list they actually signed off.
+  const targets = useMemo(() => {
+    const all = inspectionTargets(schedule);
+    if (revisionStatus !== "closed") return all;
+    const archived = new Set((state.catalog || state.records).map(item => item.key));
+    return all.filter(item => archived.has(item.key));
+  }, [revisionStatus, state.catalog, state.records]);
+  const plates = targets.filter(item => item.kind === "access-plate");
+  const equipment = targets.filter(item => item.kind === "equipment");
+  const platesComplete = plates.filter(item => recordStatus(item.key, state) === "complete").length;
+  const completedTargets = totals.devices + totals.terminals + totals.equipment + platesComplete;
 
   const loadWorkspace = useCallback(async () => {
     if (!workspaceBackend) return;
@@ -573,7 +582,7 @@ function App() {
     }
   }
   function openRecord(kind, id) {
-    const item = TARGETS.find((target) => target.kind === kind && target.id === id);
+    const item = targets.find((target) => target.kind === kind && target.id === id);
     if (!item) throw new Error("Choose an item from the inspection schedule.");
     const target = { ...item, title: item.name };
     setRecord(target);
@@ -903,7 +912,7 @@ function App() {
               <span>{label}</span>
               {id === "devices" && (
                 <small>
-                  {TARGETS.length}
+                  {targets.length}
                 </small>
               )}
             </button>
@@ -1220,13 +1229,13 @@ function App() {
                     <span>Overall inspection</span>
                     <strong>
                       {connected
-                        ? `${Math.round((completedTargets / TARGETS.length) * 100)}%`
+                        ? `${Math.round((completedTargets / targets.length) * 100)}%`
                         : "Preview"}
                     </strong>
                   </div>
                   <progress
                     aria-label="Overall inspection completion"
-                    max={TARGETS.length}
+                    max={targets.length}
                     value={connected ? completedTargets : 0}
                   />
                 </div>
@@ -1242,7 +1251,7 @@ function App() {
                   <div className="map-stage">
                     <img
                       src={asset("conduit-layout.png")}
-                      alt="DCS conduit layout with terminal locations A through H, Control Box, Solenoids Box, and Transducer Panel"
+                      alt="DCS conduit layout with terminals A through H, Control Box, Solenoids Box, and Transducer Panel"
                     />
                     {schedule.groups.map((g) => {
                       const p = terminalProgress(g.id, schedule.devices, state);
@@ -1264,17 +1273,22 @@ function App() {
                         </button>
                       );
                     })}
-                    {schedule.equipment.map((item) => {
-                      const status = recordStatus(recordKey("equipment", item.id), state);
+                    {[...equipment, ...plates].map((item) => {
+                      const status = recordStatus(item.key, state);
+                      const plate = item.kind === "access-plate";
+                      const pin = plate ? `map-plate plate-${item.hotspot.placement}` : "map-equipment";
                       return (
                         <button
                           key={item.id}
                           aria-label={`Open ${item.name}${connected && status === "complete" ? ", complete" : ""}`}
-                          className={`map-pin map-equipment ${connected ? status : ""} ${connected && status === "complete" ? "done" : ""}`}
-                          style={{ left: `${item.hotspot.x}%`, top: `${item.hotspot.y}%` }}
-                          onClick={() => openRecord("equipment", item.id)}
+                          className={`map-pin ${pin} ${connected ? status : ""} ${connected && status === "complete" ? "done" : ""}`}
+                          style={{
+                            left: `${item.hotspot.x}%`, top: `${item.hotspot.y}%`,
+                            "--plate-gap": plate ? `${item.hotspot.gap ?? 20}px` : undefined,
+                          }}
+                          onClick={() => openRecord(item.kind, item.id)}
                         >
-                          <span>{item.name}</span>
+                          <span>{plate ? item.id : item.name}</span>
                           {connected && status === "complete" && <Icon name="check" size={11} />}
                         </button>
                       );
@@ -1302,10 +1316,10 @@ function App() {
                 <h2>Equipment</h2>
               </div>
               <div className="equipment-grid">
-                {schedule.equipment.map((item) => (
-                  <EquipmentCard
+                {equipment.map((item) => (
+                  <InspectionCard
                     key={item.id} item={item} state={state} connected={connected}
-                    onClick={() => openRecord("equipment", item.id)}
+                    onClick={() => openRecord(item.kind, item.id)}
                   />
                 ))}
               </div>
@@ -1327,6 +1341,18 @@ function App() {
                   />
                 ))}
               </div>
+              {plates.length > 0 && <>
+                <div className="section-heading">
+                  <h2>Access plates</h2>
+                  <span>{connected ? `${platesComplete}/${plates.length} complete` : `${plates.length} plates`}</span>
+                </div>
+                <div className="terminal-grid">
+                  {plates.map(item => (
+                    <InspectionCard key={item.id} item={item} state={state} connected={connected}
+                      onClick={() => openRecord(item.kind, item.id)} />
+                  ))}
+                </div>
+              </>}
               <section className="card general-comments-card">
                 <div className="card-heading">
                   <div>
@@ -1461,6 +1487,7 @@ function App() {
           {(connected || !signedIn) && view === "devices" && (
             <OverviewTable
               schedule={schedule}
+              targets={targets}
               state={state}
               connected={connected}
               readOnly={!editable}
@@ -1528,7 +1555,7 @@ function App() {
                   </h2>
                 </div>
                 <span className="report-tag">
-                  {connected && completedTargets === TARGETS.length
+                  {connected && completedTargets === targets.length
                     ? "Complete inspection"
                     : "Partial inspection"}
                 </span>
@@ -1544,7 +1571,7 @@ function App() {
                   photoCount={state.photos.length}
                   commentCount={state.comments.length}
                   completedCount={completedTargets}
-                  targetCount={TARGETS.length}
+                  targetCount={targets.length}
                   pending={pending > 0 || Boolean(reporting)}
                   hasDraftComments={hasDraftComments}
                   onSaveCheckedBy={saveCheckedBy}
@@ -1593,12 +1620,12 @@ function App() {
                   <h2>Report coverage</h2>
                 </div>
                 <div className="coverage-list">
-                  {schedule.equipment.map((item) => {
-                    const key = recordKey("equipment", item.id);
+                  {[...equipment, ...plates].map((item) => {
+                    const key = item.key;
                     return (
                       <div className="coverage-row" key={key}>
                         <div className="terminal-letter" style={{ "--group-color": item.color }}>
-                          <Icon name="equipment" size={17} />
+                          {item.kind === "access-plate" ? item.id : <Icon name="equipment" size={17} />}
                         </div>
                         <strong>{item.name}</strong>
                         <span>{photosFor(key, state).length} photos</span>
@@ -1754,7 +1781,7 @@ function App() {
       {bulkUpload && connected && (
         <BulkPhotoDialog
           key={bulkUpload.walkdownId}
-          targets={TARGETS}
+          targets={targets}
           skidName={bulkUpload.skidName}
           readOnly={!editable || bulkUpload.revision !== reportRevision}
           onPhoto={saveBulkPhoto}
@@ -2082,8 +2109,8 @@ function TerminalCard({ group, state, connected, onClick }) {
   );
 }
 
-function EquipmentCard({ item, state, connected, onClick }) {
-  const key = recordKey("equipment", item.id);
+function InspectionCard({ item, state, connected, onClick }) {
+  const key = item.key;
   const status = recordStatus(key, state);
   return (
     <button
@@ -2093,7 +2120,7 @@ function EquipmentCard({ item, state, connected, onClick }) {
       aria-label={`Inspect ${item.name}`}
     >
       <div className="terminal-card-top">
-        <span className="terminal-letter"><Icon name="equipment" size={18} /></span>
+        <span className="terminal-letter">{item.kind === "access-plate" ? item.id : <Icon name="equipment" size={18} />}</span>
         {connected && status === "complete"
           ? <span className="complete-circle"><Icon name="check" size={17} /></span>
           : <Icon name="arrow" size={16} />}
@@ -2330,7 +2357,7 @@ function RecordPanel({
                 ? "Complete this terminal group"
                 : target.kind === "equipment"
                   ? "Finish equipment QC"
-                  : "Finish device QC"}
+                  : target.kind === "access-plate" ? "Finish access plate QC" : "Finish device QC"}
           </strong>
           {status !== "complete" && (!photos.length || !devicesReady) && (
             <p>

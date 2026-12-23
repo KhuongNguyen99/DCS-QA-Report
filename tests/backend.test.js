@@ -801,12 +801,13 @@ test("comment and completion input is validated before sending authoritative RPC
   ]);
 });
 
-test("only the three scheduled equipment keys are accepted for inspection actions", async () => {
+test("only the scheduled equipment and access plate keys are accepted for inspection actions", async () => {
   const { backend, calls } = fixture();
   const keys = [
     "equipment:control-box",
     "equipment:solenoid-box",
     "equipment:transducer-panel",
+    ...Array.from({ length: 8 }, (_, i) => `access-plate:AP${i + 1}`),
   ];
   for (const key of keys) {
     await backend.addComment(key, "Equipment note");
@@ -815,6 +816,7 @@ test("only the three scheduled equipment keys are accepted for inspection action
   }
   await backend.addPhoto(keys[0], sample);
   for (const key of [
+    "access-plate:AP0", "access-plate:AP9", "access-plate:AP10", "access-plate:ap1", "terminal:AP1",
     "equipment:other",
     "equipment:Control-Box",
     "equipment:control-box:extra",

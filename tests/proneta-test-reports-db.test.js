@@ -624,7 +624,7 @@ test("setup photos share closeout locks and frozen revisions without entering in
   const afterUpload = await h.state(report.id);
   assert.deepEqual(afterUpload.photos, before.photos, "setup photos stay out of ordinary QC inspection photos");
   assert.deepEqual(afterUpload.records, before.records, "adding a setup photo does not touch inspection status");
-  assert.equal(afterUpload.catalog.length, 39);
+  assert.equal(afterUpload.catalog.length, 47);
   assert.equal(afterUpload.testRuns[0].setupPhotos.length, 1);
   assert.equal(afterUpload.testRuns[0].runVersion, 1);
   assert.ok(afterUpload.project.contentVersion > before.project.contentVersion);

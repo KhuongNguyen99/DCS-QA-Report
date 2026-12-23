@@ -18,8 +18,8 @@ const ids = (text, terminal = null) =>
 
 test("inspection catalog adds three equipment items without changing field-device identity", () => {
   const targets = inspectionTargets(schedule);
-  assert.equal(targets.length, 39);
-  assert.equal(new Set(targets.map((target) => target.key)).size, 39);
+  assert.equal(targets.length, 47);
+  assert.equal(new Set(targets.map((target) => target.key)).size, 47);
   assert.deepEqual(targets.filter((target) => target.kind === "equipment").map(
     ({ key, name, terminal, cables }) => ({ key, name, terminal, cables }),
   ), [

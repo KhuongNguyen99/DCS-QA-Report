@@ -278,7 +278,7 @@ export default function CameraDialog({
 
         <div className="camera-body">
           {readOnly && <p className="camera-error" role="status">This report revision is locked or has changed. Your photo preview is kept here. Close the camera and open the current draft to continue.</p>}
-          {target && target.kind !== "equipment" && (
+          {target && (target.kind === "device" || target.kind === "terminal") && (
             <nav className="camera-tabs" aria-label="Camera task">
               <button
                 type="button"

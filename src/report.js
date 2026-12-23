@@ -269,7 +269,9 @@ function drawOverview(doc, project, layoutImage) {
 }
 
 function drawSummary(doc, targets, state, project) {
-  const rows = Math.floor((PAGE.bottom - 103) / 22);
+  // Keep the expanded catalog on one overview page without shrinking the text.
+  const rowHeight = targets.length > 40 ? 18.8 : 22;
+  const rows = Math.floor((PAGE.bottom - 103) / rowHeight);
   const gap = 24;
   const width = (PAGE.width - PAGE.margin * 2 - gap) / 2;
   for (let offset = 0; offset < targets.length; offset += rows * 2) {
@@ -285,16 +287,17 @@ function drawSummary(doc, targets, state, project) {
       doc.line(x, 98, x + width, 98);
       targets.slice(offset + column * rows, offset + (column + 1) * rows)
         .forEach((target, index) => {
-          const rowY = 103 + index * 22;
+          const rowY = 103 + index * rowHeight;
+          const baseline = rowY + rowHeight / 2 + 3;
           setText(doc, COLOR.ink, 9, "bold");
-          doc.text(printableText(target.label), x + 7, rowY + 14);
+          doc.text(printableText(target.label), x + 7, baseline);
           const quality = qualityFor(target.key, state);
           if (quality !== "Unrated") {
             setText(doc, qualityColor(quality), 12, "bold");
-            doc.text(quality, x + width - 7, rowY + 14, { align: "right" });
+            doc.text(quality, x + width - 7, baseline, { align: "right" });
           }
           doc.setDrawColor(...COLOR.line);
-          doc.line(x, rowY + 22, x + width, rowY + 22);
+          doc.line(x, rowY + rowHeight, x + width, rowY + rowHeight);
         });
     }
   }

@@ -14,7 +14,7 @@
       "id": "solenoid-box",
       "name": "Solenoid Box",
       "color": "#218C90",
-      "hotspot": { "x": 82, "y": 55 }
+      "hotspot": { "x": 78.5, "y": 54 }
     },
     {
       "id": "transducer-panel",
@@ -22,6 +22,16 @@
       "color": "#8A63A9",
       "hotspot": { "x": 16, "y": 81 }
     }
+  ],
+  "accessPlates": [
+    { "id": "AP1", "hotspot": { "gap": 3, "x": 96, "y": 43.2, "placement": "above" } },
+    { "id": "AP2", "hotspot": { "gap": 3, "x": 96, "y": 48.6, "placement": "below" } },
+    { "id": "AP3", "hotspot": { "gap": 3, "x": 90, "y": 47.9, "placement": "below" } },
+    { "id": "AP4", "hotspot": { "x": 67.2, "y": 47.9, "placement": "below" } },
+    { "id": "AP5", "hotspot": { "x": 29.9, "y": 47.9, "placement": "above" } },
+    { "id": "AP6", "hotspot": { "x": 29.9, "y": 55.5, "placement": "below" } },
+    { "id": "AP7", "hotspot": { "x": 7.2, "y": 47.9, "placement": "above" } },
+    { "id": "AP8", "hotspot": { "x": 3.9, "y": 47.9, "placement": "center" } }
   ],
   "groups": [
     {

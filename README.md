@@ -7,7 +7,7 @@ Shared field inspection for **450k Skid x7 - DCS**. The app is a mobile-friendly
 1. Sign in with an approved inspector email. Open the email's sign-in link, or enter its code if one is included.
 2. Create a **New skid report** and enter its skid name, or select an existing report. Each skid has separate photos, comments, quality, completion, and revision. Existing pre-skid data is preserved as **Unassigned skid** and must be named before continuing.
 3. In the opened report, enter **Checked by** and select **Save checked by**. This is a separate required step after creation; the new-report dialog asks only for the skid name. Photos, comments, quality/completion changes, and test-run entry remain unavailable until the checker is saved.
-4. Tap A–H or **Control Box**, **Solenoid Box**, or **Transducer Panel** on the conduit layout, or use **QC overview** for all 39 inspection items: 28 field devices, 8 terminals, and 3 equipment items. Equipment also has its own cards below the map and an **Equipment only** overview filter.
+4. Tap a terminal, access plate, or equipment button on **Conduit layout**. **QC overview** lists all 47 inspection items across 28 field devices, 8 terminals, 8 access plates and 3 equipment items. Select **Access plates only** to see AP1–AP8.
 5. Scan a device label, use **Enter device name** to search and choose a scheduled device, or open its row. Manual entry is also available inside the scanner. Label matching tolerates surrounding text such as `OV-3541F` and `*V-3541#`; ambiguous matches need your selection.
 6. Capture or upload evidence photos and add comments. Each terminal also has its own evidence record. Select **Take photo** to open the device's native camera interface (rear camera requested), or **Choose photo** to select an existing image. Review the returned image and select **Save photo**. **Photograph label** uses the same capture flow for OCR. Flash, focus, exposure and camera selection are handled by the device. On desktop or unsupported mobile browsers, the capture control may open a file chooser instead.
 7. Choose **Passed** or **Failed** in the camera, record, or overview table. Quality saves immediately and stays in sync across those screens. The checkboxes are mutually exclusive; clicking the selected choice clears it.
@@ -16,7 +16,9 @@ Shared field inspection for **450k Skid x7 - DCS**. The app is a mobile-friendly
 
 **Documented** in the overview means at least one saved photo. It is separate from quality and completed QC review. Comments are optional. In an open draft, a comment’s author or the administrator can select **Remove**, then confirm **Remove comment**. Closed revisions preserve their approved comments. Unposted comment drafts stay with their skid when switching reports and survive camera navigation until posted, the page is reloaded, or the inspector signs out.
 
-Each equipment inspection has its own photos, typed/voice comments, quality, and completion for the selected skid. Completing equipment requires its own saved photo and does not complete any field device or terminal. Overall progress and **Complete inspection** include all 39 items. Equipment appears in PDF coverage and gets the same compact evidence pages as devices and terminals.
+Number the plates from right to left. AP1 is above AP2 between the Control Box and Solenoid Box. AP3 is at A, AP4 is at the center junction, and AP5 is above AP6 at E. AP7 is the inner plate at the left end and AP8 is the outer plate.
+
+Each access plate and equipment item has its own photos, comments, quality rating, and completion status. Save a photo of the item before you mark it complete. These inspections count toward overall progress independently of terminal and device QC. Older approved reports keep their original inspection list. Starting a new revision adds any missing plates.
 
 Use **General walkdown comments** on the layout or report screen for notes about the whole inspection. Typed and voice notes are shared with the team and included in their own PDF section.
 
@@ -37,7 +39,7 @@ Each draft preview shows **DRAFT - Pending approval** on every page and uses the
 
 The QC PDF matches the landscape wiring document's cover, header, and footer, with the cover title **450k skid x7 - DCS** and subtitle **QC Report - <Skid name>**. In approved reports, every page footer places the skid name beside its locked revision number and includes **Approved date**. The cover date, PDF creation metadata, footer date, and filename use the approval timestamp in UTC, so downloading the same revision later does not change its date.
 
-Each documented device, terminal, or equipment item starts on its own page with its name, photos, a large Passed/Failed stamp, and bold red comments. Up to six photos with brief comments fit on one page when space permits; longer records continue without cropping or omitting evidence. The overview lists all 39 names and ratings, including unfinished items.
+Each documented access plate, device, terminal, or equipment item starts on its own page with its name, photos, a large Passed/Failed stamp, and bold red comments. Up to six photos with brief comments fit on one page when space permits; longer records continue without cropping or omitting evidence. The overview lists all 47 names and ratings, including unfinished items.
 
 Photos, comments, quality, and completion are shared across signed-in devices. OCR runs locally using the bundled Tesseract English model. Failed saves show an error and retain the capture for retry; a network connection is required to save shared evidence.
 
@@ -147,7 +149,7 @@ Each import accepts up to 20 files, 10 MiB per file, 30 MiB in total, and 10,000
 
 Use **Bulk upload photos** on the layout, QC overview, or report screen after selecting a named skid report. Choose all your photos in one file selection, or drop a batch into the dialog. The queue shows one image at a time, including its filename and a zoom control.
 
-1. Review the photo and type its device, terminal, or equipment name. The same inspection catalog is used throughout; typing `B` also selects **Terminal B**. Click a search result or use **Up / Down** to choose a match.
+1. Review the photo and type its device, terminal, access plate (for example, `AP1`), or equipment name. The same inspection catalog is used throughout; typing `B` also selects **Terminal B**. Click a search result or use **Up / Down** to choose a match.
 2. If a label can be read, the closest supported match appears as an empty field's **placeholder**. Press **Tab** to fill it in, then **Enter** to save. A placeholder alone is never saved.
 3. **Enter** or **Save & next** uploads the photo to that item's evidence and automatically opens the next photo with a fresh name field. The selected skid stays fixed for the entire queue.
 4. Press **Left / Right arrow** to move between pending photos without saving or skipping. In the name field, the arrows navigate at the corresponding text edge; inside the text they move the caret. Press **Esc** to focus the preview for uninterrupted navigation. Each photo retains its draft name and rotation. Navigation stops at the ends of the pending queue; **Save & next** advances to the next pending photo, returning to earlier pending photos when needed.

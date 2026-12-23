@@ -59,7 +59,7 @@ test("manual Checked by gates inspection writes while creation, naming and viewi
   assert.equal(first.project.checkedByName, null);
   assert.equal(first.project.checkedByRecordedAt, null);
   assert.equal(first.project.checkedByRecordedBy, null);
-  assert.equal(first.records.length, 39, "report creation still seeds empty inspection targets");
+  assert.equal(first.records.length, 47, "report creation still seeds empty inspection targets");
   assert.ok(first.records.every(record => !record.complete && record.quality === null));
   assert.equal((await h.rpc("qa_rename_walkdown", report.id, "Named before inspection", 1)).skidName, "Named before inspection");
   const renamed = await h.state(report.id);
@@ -285,7 +285,7 @@ test("approval locks immutable revisions and archived evidence; new revision pin
   assert.equal(closed.project.closedByTitle, "Project Manager");
   assert.equal(closed.photos.length, 1);
   assert.equal(closed.comments.length, 2);
-  assert.equal(closed.catalog.length, 39);
+  assert.equal(closed.catalog.length, 47);
   assert.deepEqual(closed.catalog.slice(0, 4).map((entry) => entry.key), [
     "equipment:control-box", "equipment:solenoid-box", "equipment:transducer-panel", "terminal:A",
   ]);
@@ -565,4 +565,54 @@ test("Skid 1 resets its report numbering while retaining approved revisions and 
   assert.equal(revisionNumber(next.project), 2);
   assert.deepEqual(next.photos, closed.photos);
   assert.equal((await h.state(other.id)).project.revisionNumberBase, 1);
+});
+
+test("access plate upgrade adds empty rows only to drafts, preserves closed reports, and retains evidence", async t => {
+  const h = await database(t);
+  // Reproduce the prior 39-item catalog before creating a draft and a closed report.
+  await h.db.exec(`reset role;
+    delete from public.qa_targets where kind='access-plate';
+    alter table public.qa_targets add constraint qa_targets_check1 check (kind in ('device','terminal','equipment'));`);
+  await h.user();
+  const draft = await h.rpc("qa_create_walkdown", "Existing AP draft");
+  const locked = await h.rpc("qa_create_walkdown", "Existing AP approval");
+  await h.rpc("qa_set_checked_by", locked.id, "Original checker", 1, null);
+  await h.rpc("qa_add_comment", locked.id, "terminal:A", "Keep this note", 1);
+  const closed = await h.rpc("qa_approve_revision", locked.id, 1, (await h.state(locked.id)).project.contentVersion);
+  assert.equal(closed.records.length, 39);
+  const before = await h.state(draft.id);
+  await h.db.exec("reset role");
+  await h.db.exec(migration);
+  await h.db.exec(migration);
+  await h.db.exec(schema);
+  assert.ok(Object.values((await h.db.query(deploymentChecks)).rows[0]).every(v => v === true));
+  await h.user();
+  const after = await h.state(draft.id);
+  assert.equal(after.project.revision, before.project.revision);
+  assert.equal(after.project.contentVersion, before.project.contentVersion + 1);
+  assert.deepEqual(after.records.filter(r => !r.key.startsWith("access-plate:")), before.records);
+  assert.equal(after.records.length, 47);
+  assert.deepEqual(await h.state(locked.id), closed);
+  const next = await h.rpc("qa_new_revision", locked.id, 1);
+  assert.equal(next.records.length, 47);
+  assert.deepEqual(next.comments, closed.comments);
+  assert.deepEqual(next.catalog.filter(t => t.kind === "access-plate").map(t => t.label),
+    Array.from({ length: 8 }, (_, i) => `Access plate AP${i + 1}`));
+  const key = "access-plate:AP1";
+  await assert.rejects(h.rpc("qa_set_quality", locked.id, key, "good", 2), /Enter Checked by/);
+  await h.rpc("qa_set_checked_by", locked.id, "New checker", 2, null);
+  await assert.rejects(h.rpc("qa_set_complete", locked.id, key, true, 2), /at least one inspection photo/);
+  await inspectionPhoto(h, locked.id, key, 2);
+  await h.rpc("qa_set_quality", locked.id, key, "good", 2);
+  await h.rpc("qa_add_comment", locked.id, key, "Cover installed.", 2);
+  await h.rpc("qa_set_complete", locked.id, key, true, 2);
+  const checked = await h.state(locked.id);
+  assert.deepEqual(checked.records.filter(r => r.complete).map(r => r.key), [key]);
+  assert.deepEqual(checked.records.filter(r => r.quality).map(r => r.key), [key]);
+  const signed = await h.rpc("qa_approve_revision", locked.id, 2, checked.project.contentVersion);
+  const reopened = await h.rpc("qa_new_revision", locked.id, 2);
+  assert.deepEqual(reopened.records, signed.records);
+  assert.deepEqual(reopened.photos, signed.photos);
+  assert.deepEqual(reopened.comments, signed.comments);
+  assert.deepEqual((await h.rpc("qa_load_revision", locked.id, 1)).catalog, closed.catalog);
 });

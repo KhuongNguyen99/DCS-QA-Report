@@ -18,7 +18,7 @@ const targetDetail = (target) =>
     ? `Device · Terminal ${target.terminal}`
     : target.kind === "terminal"
       ? "Terminal evidence"
-      : "Equipment evidence";
+      : target.kind === "access-plate" ? "Access plate evidence" : "Equipment evidence";
 
 /** Review a local queue; only a confirmed name sends a photo to the report. */
 export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, readOnly = false }) {
@@ -245,7 +245,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
     if (!selected) {
       setSaveError({ id: currentId, text: suggestion && !query
         ? "Press Tab to accept the suggested name, or choose another name."
-        : "Choose a matching device or terminal before saving." });
+        : "Choose a matching inspection item before saving." });
       inputRef.current?.focus();
       return;
     }
@@ -398,7 +398,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
           {!items.length && <>
             <span className="bulk-upload-icon"><Icon name="upload" size={30} /></span>
             <h3>Select all your inspection photos</h3>
-            <p>Review one at a time, choose its device or terminal, and press Enter to save and continue.</p>
+            <p>Review one at a time, choose its inspection item, and press Enter to save and continue.</p>
           </>}
           <input ref={fileRef} type="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif"
             className="bulk-file-input" aria-label="Choose photos to review" disabled={saving}
@@ -450,7 +450,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
               </div>
             </section>
             <section className="bulk-assignment" aria-label="Assign photo">
-              <label htmlFor="bulk-target-name">Device or terminal</label>
+              <label htmlFor="bulk-target-name">Inspection item</label>
               <input ref={inputRef} id="bulk-target-name" type="text" role="combobox"
                 autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={120}
                 aria-autocomplete="list" aria-expanded={choices.length > 0} aria-controls="bulk-target-options"
@@ -464,7 +464,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
                 onKeyDown={handleKeys} />
               <p id="bulk-keyboard-hint" className="bulk-keyboard-hint"><kbd>Tab</kbd> accept suggestion <span>·</span> <kbd>Enter</kbd> save & next <span>·</span> <kbd>←</kbd> <kbd>→</kbd> switch photos at text edges <span>·</span> <kbd>Esc</kbd> focus preview</p>
               <p id="bulk-ocr-status" className="bulk-ocr-status" role="status">{ocrMessage}</p>
-              <div className="bulk-target-options" id="bulk-target-options" role="listbox" aria-label="Matching devices and terminals">
+              <div className="bulk-target-options" id="bulk-target-options" role="listbox" aria-label="Matching inspection items">
                 {choices.map((target, index) => <button key={target.key} id={`bulk-target-${index}`} type="button" role="option" tabIndex={-1}
                   aria-selected={selected?.key === target.key} className={selected?.key === target.key ? "is-selected" : ""}
                   disabled={saving} onClick={() => choose(target)}>
@@ -472,7 +472,7 @@ export default function BulkPhotoDialog({ targets, skidName, onPhoto, onClose, r
                   {selected?.key === target.key ? <Icon name="check" size={18} /> : <Icon name="arrow" size={16} />}
                 </button>)}
               </div>
-              {!choices.length && <p className="bulk-no-match">No matching name. Try the device tag or a terminal letter (A–H).</p>}
+              {!choices.length && <p className="bulk-no-match">No matching name. Try a device tag, terminal letter, equipment name or AP1–AP8.</p>}
               <small className="bulk-selection-hint">Type a full name, click a match, or use ↑ ↓ to choose.</small>
               {error && <p className="field-error" role="alert">{error}</p>}
               <div className="bulk-save-actions">

@@ -667,6 +667,7 @@ main {
 .map-stage {
   position: relative;
   width: calc(100% - 38px);
+  min-width: 780px;
   margin: 0 19px;
 }
 .map-stage > img {
@@ -719,6 +720,36 @@ main {
   font-size: 10px;
   white-space: nowrap;
 }
+/* Keep the close pairs clear of each other and the original A, E, F and H pins.
+   The short stems point back to the fitting at the scheduled coordinate. */
+.map-pin.map-plate {
+  width: 40px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  z-index: 1;
+}
+.map-plate.plate-above { margin-top: calc(-15px - var(--plate-gap)); }
+.map-plate.plate-below { margin-top: calc(15px + var(--plate-gap)); }
+.map-plate.plate-above::after,
+.map-plate.plate-below::after {
+  content: "";
+  position: absolute;
+  width: 2px;
+  height: var(--plate-gap);
+  background: currentColor;
+  box-shadow: 0 0 0 1px #ffffffab;
+  pointer-events: none;
+}
+.map-plate.plate-above::after { top: calc(100% + 2px); }
+.map-plate.plate-below::after { bottom: calc(100% + 2px); }
+.map-pin:focus-visible {
+  outline: 3px solid #74cde5;
+  outline-offset: 3px;
+  z-index: 2;
+}
+.map-plate.in-progress,
 .map-equipment.in-progress {
   background: #fff5db;
 }
@@ -2181,8 +2212,6 @@ h3 > span {
     font-size: 8px;
   }
   .map-stage {
-    min-width: 600px;
-    width: 600px;
     margin: 0 12px;
   }
   .map-pin {

@@ -17,7 +17,7 @@ export function resolveBulkTarget(query, targets) {
   const matches = targets.filter(
     (target) =>
       compact(target.name) === name ||
-      (target.kind === "terminal" && compact(target.id) === name),
+      (["terminal", "access-plate"].includes(target.kind) && compact(target.id) === name),
   );
   return matches.length === 1 ? matches[0] : null;
 }
@@ -113,6 +113,13 @@ export function suggestBulkTargets(text, targets) {
       const id = escapeRegExp(String(target.id));
       const label = new RegExp(
         `(?:^|[^A-Z0-9])(TERMINAL[\\s-]+(?:BLOCK[\\s-]+)?${id})(?=$|[^A-Z0-9])`,
+        "gi",
+      );
+      for (const found of source.matchAll(label))
+        add(target, "exact", found[1], 100);
+    } else if (target.kind === "access-plate") {
+      const label = new RegExp(
+        `(?:^|[^A-Z0-9])((?:ACCESS[\\s-]*PLATE[\\s-]*)?AP[\\s-]*${escapeRegExp(target.id.slice(2))})(?=$|[^A-Z0-9])`,
         "gi",
       );
       for (const found of source.matchAll(label))

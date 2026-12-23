@@ -298,7 +298,7 @@ test("a target with evidence and no quality has no rating on its detail page", a
   assert.equal(photoPlacements(details[0].stream).length, 1);
 });
 
-test("inspection overview lists all 39 targets with only names and rated quality", async () => {
+test("inspection overview lists all 47 targets with only names and rated quality", async () => {
   const completeKey = "equipment:control-box";
   const startedKey = "equipment:solenoid-box";
   const { pages, streams } = await compactReport({
@@ -312,6 +312,8 @@ test("inspection overview lists all 39 targets with only names and rated quality
   assert.doesNotMatch(pages[1], /complete|progress|evidence|photo|Generated|Inspector|Quality:/i);
   const summary = pages.filter((page) => page.includes("Inspection overview")).join("\n");
   assert.ok(summary);
+  assert.equal(pages.filter(page => page.includes("Inspection overview")).length, 1);
+  for (const plate of schedule.accessPlates) assert.ok(summary.includes(`Access plate ${plate.id}`));
   assert.match(summary, /Control Box\nPassed/);
   assert.match(summary, /Solenoid Box\nFailed/);
   assert.ok(summary.split("\n").includes("Transducer Panel"));
@@ -319,7 +321,7 @@ test("inspection overview lists all 39 targets with only names and rated quality
   for (const group of schedule.groups) assert.ok(summary.includes(`Terminal ${group.id}`), group.id);
   for (const device of schedule.devices) assert.ok(summary.includes(device.name), device.name);
   assert.equal(schedule.groups.length + schedule.devices.length, 36);
-  assert.equal(schedule.groups.length + schedule.devices.length + schedule.equipment.length, 39);
+  assert.equal(schedule.groups.length + schedule.devices.length + schedule.equipment.length + schedule.accessPlates.length, 47);
 });
 
 test("equipment overflow repeats its heading and retains every photo and comment", async () => {
@@ -805,7 +807,7 @@ test("closed revision PDF names and coverage come from its frozen catalog", asyn
     assert.match(overview, /Original control cabinet[\s\S]*Original terminal A[\s\S]*Original valve 9/);
     assert.match(overview, /Original valve 9\nFailed/);
     assert.match(text, /Closed revision's original evidence\./);
-    assert.doesNotMatch(text, /Renamed control cabinet|Solenoid Box|Transducer Panel/);
+    assert.doesNotMatch(text, /Renamed control cabinet|Solenoid Box|Transducer Panel|Access plate AP/);
   }
 });
 
@@ -889,4 +891,20 @@ test("120-character skid and signatory names fit the QC cover and preserve the w
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("the QC PDF keeps AP1 evidence and status separate from AP2 and terminal A", async () => {
+  const key = "access-plate:AP1";
+  const { pages, streams } = await compactReport({
+    photos: evidencePhotos(key, 1),
+    records: [{ key, complete: true, quality: "good" }],
+    comments: [{ recordKey: key, text: "Plate installed." }],
+  });
+  const details = detailPagesFor(pages, streams, "Access plate AP1");
+  assert.equal(details.length, 1);
+  assertPlainDetail(details[0].text, "Access plate AP1", "Passed");
+  assert.match(details[0].text, /Plate installed/);
+  assert.equal(photoPlacements(details[0].stream).length, 1);
+  assert.equal(detailPagesFor(pages, streams, "Access plate AP2").length, 0);
+  assert.equal(detailPagesFor(pages, streams, "Terminal A").length, 0);
 });

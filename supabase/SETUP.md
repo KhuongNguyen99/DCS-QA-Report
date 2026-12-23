@@ -10,15 +10,17 @@ The static GitHub Pages app uses Supabase Auth, PostgreSQL, private Storage, and
 
 
 
-Use a dedicated Supabase project. In its SQL Editor, run the entire [`schema.sql`](./schema.sql), then [`VERIFY.sql`](./VERIFY.sql). The schema seeds 28 devices, terminals A–H, and three equipment targets: Control Box, Solenoid Box, and Transducer Panel. Running it again preserves existing inspection records, photos, and comments.
+Use a dedicated Supabase project. In its SQL Editor, run the entire [`schema.sql`](./schema.sql), then [`VERIFY.sql`](./VERIFY.sql). The schema seeds 28 devices, terminals A–H, access plates AP1–AP8, Control Box, Solenoid Box, and Transducer Panel. Running it again preserves existing inspection records, photos, and comments.
 
 
+
+The QC revision migration adds missing access plates to open drafts and increments their review version once. Closed reports retain their signed catalog until a new draft starts. Repeating the migration preserves existing plate results and photos.
 
 To upgrade an existing named-walkdown deployment, install [`equipment-inspections.sql`](./equipment-inspections.sql) if the equipment catalog is not already present, then run [`qc-revisions.sql`](./qc-revisions.sql), [`proneta-test-reports.sql`](./proneta-test-reports.sql), and `VERIFY.sql`. The revision migration preserves all inspection data and current revision numbers, leaves previously unapproved reports as editable drafts, and adds approval, closeout, immutable revision history, and comment removal. The test-report migration adds private PRONETA runs to that same revision lifecycle. No existing report is approved automatically. Rerunning the migrations preserves closed revisions, including old snapshots that have no test runs. The current `schema.sql` includes the same changes for new installations.
 
 For database deployment through GitHub Actions, `SUPABASE_ACCESS_TOKEN` needs **Database: Read-write** on this project. A token limited to Edge Functions/Secrets cannot apply this migration. Replace the GitHub environment secret with a newly scoped token if Supabase returns `403` with `database_read` missing; existing token scopes cannot be edited. See [Supabase token permissions](https://supabase.com/docs/guides/platform/personal-access-tokens).
 
-To upgrade the older single-report deployment, run [`named-walkdowns.sql`](./named-walkdowns.sql), then `equipment-inspections.sql`, `qc-revisions.sql`, `proneta-test-reports.sql`, and `VERIFY.sql`. The first migration atomically moves all existing inspection data into **Unassigned skid**, preserving IDs, photo paths, timestamps, status, and its previous revision. An inspector must manually rename that skid before adding evidence, comments, quality, completion, or voice drafts. New skids require unique names of 1–120 characters and start with 39 empty inspection rows at report revision 1 after the revision migration. Names are unique without regard to case; IDs remain stable after renaming.
+To upgrade the older single-report deployment, run [`named-walkdowns.sql`](./named-walkdowns.sql), then `equipment-inspections.sql`, `qc-revisions.sql`, `proneta-test-reports.sql`, and `VERIFY.sql`. The first migration atomically moves all existing inspection data into **Unassigned skid**, preserving IDs, photo paths, timestamps, status, and its previous revision. An inspector must manually rename that skid before adding evidence, comments, quality, completion, or voice drafts. New skids require unique names of 1–120 characters and start with 47 empty inspection rows at report revision 1 after the revision migration. Names are unique without regard to case; IDs remain stable after renaming.
 
 
 
@@ -26,7 +28,7 @@ The named-walkdowns migration revokes every old unscoped RPC overload. Deploy th
 
 
 
-Check the verification output: 28 catalog devices, 8 terminals, 3 equipment targets with NULL terminals, 39 records **per walkdown**, positive revision numbers, draft/closed status, preserved closed snapshots, a private evidence bucket, enabled admin, RLS enabled, and all browser write/anonymous access columns false. A fresh installation has no walkdowns until an inspector creates one. Current `qa_*` functions must have an empty `search_path`; old unscoped overloads must show no authenticated execute privilege. Review unexpected Storage policies: permissive policies are combined, so a broad older policy can bypass this project's restrictions.
+Verify 28 catalog devices, 8 terminals, 8 access plates and 3 equipment items with NULL terminals, 47 records **per draft**, positive revision numbers, draft/closed status, preserved closed snapshots, a private evidence bucket, enabled admin, RLS enabled, and all browser write/anonymous access columns false. A fresh installation has no walkdowns until an inspector creates one. Current `qa_*` functions must have an empty `search_path`; old unscoped overloads must show no authenticated execute privilege. Review unexpected Storage policies: permissive policies are combined, so a broad older policy can bypass this project's restrictions.
 
 
 
@@ -170,7 +172,7 @@ Run `npm test` for adapter and executable PostgreSQL-compatible PGlite migration
 
 - The test-report importer stores selected parameter values, recorded wiring results, source provenance, warnings, and event series. Approval freezes the complete normalized payload in the existing `qa_report_revisions` snapshot. `qa_list_revisions` exposes a test-run count so historical test PDFs remain accessible after later edits/removals. No separate revision counter or automatic pass evaluation is introduced.
 
-- Each equipment item, device, and terminal has one shared Quality value: Passed, Failed, or unrated. The stored values remain `good`, `bad`, or `null` for compatibility. Selecting one excludes the other; clearing it returns to unrated. The latest change, including a clear, records the inspector and server timestamp. Quality changes preserve evidence completion.
+- Each access plate, equipment item, device, and terminal has a shared quality rating of Passed, Failed, or unrated. The stored values remain `good`, `bad`, or `null` for compatibility. Selecting one excludes the other; clearing it returns to unrated. The latest change, including a clear, records the inspector and server timestamp. Quality changes preserve evidence completion.
 
 - Any active inspector can add evidence/comments and complete or reopen an item. Only the photographer or administrator can remove a photo.
 

@@ -28,8 +28,21 @@ GROUPS = [
 
 EQUIPMENT = [
     {"id": "control-box", "name": "Control Box", "color": "#397CAC", "hotspot": {"x": 84, "y": 12}},
-    {"id": "solenoid-box", "name": "Solenoid Box", "color": "#218C90", "hotspot": {"x": 82, "y": 55}},
+    {"id": "solenoid-box", "name": "Solenoid Box", "color": "#218C90", "hotspot": {"x": 78.5, "y": 54}},
     {"id": "transducer-panel", "name": "Transducer Panel", "color": "#8A63A9", "hotspot": {"x": 16, "y": 81}},
+]
+
+
+# Positions follow the field markup. The right-hand pair reads top to bottom.
+ACCESS_PLATES = [
+    {"id": "AP1", "hotspot": {"gap": 3, "x": 96, "y": 43.2, "placement": "above"}},
+    {"id": "AP2", "hotspot": {"gap": 3, "x": 96, "y": 48.6, "placement": "below"}},
+    {"id": "AP3", "hotspot": {"gap": 3, "x": 90, "y": 47.9, "placement": "below"}},
+    {"id": "AP4", "hotspot": {"x": 67.2, "y": 47.9, "placement": "below"}},
+    {"id": "AP5", "hotspot": {"x": 29.9, "y": 47.9, "placement": "above"}},
+    {"id": "AP6", "hotspot": {"x": 29.9, "y": 55.5, "placement": "below"}},
+    {"id": "AP7", "hotspot": {"x": 7.2, "y": 47.9, "placement": "above"}},
+    {"id": "AP8", "hotspot": {"x": 3.9, "y": 47.9, "placement": "center"}},
 ]
 
 
@@ -64,6 +77,7 @@ def extract(docx_path: Path, output_root: Path) -> dict:
     data = {
         "project": {"title": "450k skid x7 - DCS", "revision": 3},
         "equipment": EQUIPMENT,
+        "accessPlates": ACCESS_PLATES,
         "groups": GROUPS,
         "devices": list(devices_by_id.values()),
     }

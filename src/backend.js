@@ -35,7 +35,7 @@ function validateEmail(value) {
 function validateRecordKey(value) {
   if (
     typeof value !== "string" ||
-    !/^(terminal:[A-H]|device:[A-Z]{1,4}-\d{4}(?:#[1-9]\d*|-Y)?|equipment:(?:control-box|solenoid-box|transducer-panel))$/.test(value)
+    !/^(terminal:[A-H]|access-plate:AP[1-8]|device:[A-Z]{1,4}-\d{4}(?:#[1-9]\d*|-Y)?|equipment:(?:control-box|solenoid-box|transducer-panel))$/.test(value)
   ) {
     throw new Error("Choose an inspection target from the project schedule.");
   }

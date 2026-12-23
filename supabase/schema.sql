@@ -19,29 +19,30 @@ on conflict (email) do nothing;
 
 create table if not exists public.qa_targets (
   key text primary key,
-  kind text not null check (kind in ('device', 'terminal', 'equipment')),
-  terminal text check ((kind = 'equipment' and terminal is null)
-    or (kind in ('device', 'terminal') and terminal is not null and terminal ~ '^[A-H]$')),
-  label text not null,
-  check ((kind = 'terminal' and key = 'terminal:' || terminal)
-    or (kind = 'device' and key = 'device:' || label)
-    or (kind = 'equipment' and ((key = 'equipment:control-box' and label = 'Control Box')
-      or (key = 'equipment:solenoid-box' and label = 'Solenoid Box')
-      or (key = 'equipment:transducer-panel' and label = 'Transducer Panel'))))
+  kind text not null,
+  terminal text,
+  label text not null
 );
--- Existing projects still have the original device/terminal-only checks.
+-- The same target constraints apply to existing and newly created tables.
 alter table public.qa_targets drop constraint if exists qa_targets_kind_check;
 alter table public.qa_targets drop constraint if exists qa_targets_terminal_check;
 alter table public.qa_targets drop constraint if exists qa_targets_check;
+-- The previous fresh-install schema also created an unnamed copy of the key check.
+alter table public.qa_targets drop constraint if exists qa_targets_check1;
 alter table public.qa_targets alter column terminal drop not null;
-alter table public.qa_targets add constraint qa_targets_kind_check check (kind in ('device', 'terminal', 'equipment'));
-alter table public.qa_targets add constraint qa_targets_terminal_check check ((kind = 'equipment' and terminal is null)
+alter table public.qa_targets add constraint qa_targets_kind_check check (kind in ('device', 'terminal', 'equipment', 'access-plate'));
+alter table public.qa_targets add constraint qa_targets_terminal_check check ((kind in ('equipment', 'access-plate') and terminal is null)
   or (kind in ('device', 'terminal') and terminal is not null and terminal ~ '^[A-H]$'));
 alter table public.qa_targets add constraint qa_targets_check check ((kind = 'terminal' and key = 'terminal:' || terminal)
   or (kind = 'device' and key = 'device:' || label)
+  or (kind = 'access-plate' and key ~ '^access-plate:AP[1-8]$' and label = 'Access plate ' || split_part(key, ':', 2))
   or (kind = 'equipment' and ((key = 'equipment:control-box' and label = 'Control Box')
     or (key = 'equipment:solenoid-box' and label = 'Solenoid Box')
     or (key = 'equipment:transducer-panel' and label = 'Transducer Panel'))));
+insert into public.qa_targets (key, kind, terminal, label)
+select 'access-plate:AP' || n, 'access-plate', null, 'Access plate AP' || n
+from generate_series(1, 8) as n
+on conflict (key) do nothing;
 insert into public.qa_targets (key, kind, terminal, label)
 select 'terminal:' || letter, 'terminal', letter, letter
 from unnest(array['A','B','C','D','E','F','G','H']) as letter
@@ -754,6 +755,21 @@ for each row execute function qa_private.guard_report_row();
 create or replace trigger qa_photos_draft_only before insert or update or delete on public.qa_photos
 for each row execute function qa_private.guard_report_row();
 
+-- Access plates have their own evidence, independent of terminal and device QC.
+-- A closed skid keeps its signed catalog until the next draft. Invalidate a
+-- pending approval review only if rows were added, without renumbering the skid.
+with added as (
+  insert into public.qa_records(walkdown_id, key)
+  select w.id, t.key from public.qa_walkdowns w cross join public.qa_targets t
+  where w.status = 'draft' and t.kind = 'access-plate'
+    and not exists (select 1 from public.qa_records r where r.walkdown_id = w.id and r.key = t.key)
+  on conflict (walkdown_id, key) do nothing
+  returning walkdown_id
+)
+update public.qa_walkdowns w set content_version = content_version + 1,
+  last_change_txid = pg_catalog.txid_current()
+where w.id in (select walkdown_id from added);
+
 -- Backfill private ordering metadata without changing approved snapshots or
 -- report review tokens. ALTER TABLE holds the table lock through this migration.
 alter table public.qa_photos add column if not exists photo_position integer check (photo_position > 0);
@@ -939,6 +955,12 @@ begin
     closed_at = null, closed_by = null, closed_by_name = null, updated_at = clock_timestamp(),
     checked_by_name = null, checked_by_recorded_at = null, checked_by_recorded_by = null,
     last_change_txid = pg_catalog.txid_current() where id = p_walkdown_id;
+  -- The first draft after a pre-plate approval gains empty plates. Keep any
+  -- existing plate photos, results and completion from more recent approvals.
+  insert into public.qa_records(walkdown_id, key)
+  select p_walkdown_id, t.key from public.qa_targets t
+  where t.kind = 'access-plate'
+  on conflict (walkdown_id, key) do nothing;
   return qa_private.live_report_state(p_walkdown_id) || jsonb_build_object('revisions', public.qa_list_revisions(p_walkdown_id));
 end;
 $$;

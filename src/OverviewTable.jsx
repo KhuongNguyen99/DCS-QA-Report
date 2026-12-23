@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import Icon from "./Icons.jsx";
 import QualityControl from "./QualityControl.jsx";
 import { inspectionTargets, revisionNumber } from "./domain.js";
@@ -11,6 +11,7 @@ import {
 
 export default function OverviewTable({
   schedule,
+  targets = inspectionTargets(schedule),
   state,
   connected,
   onOpen,
@@ -23,10 +24,6 @@ export default function OverviewTable({
   const [terminal, setTerminal] = useState("");
   const [kind, setKind] = useState("");
   const [documentation, setDocumentation] = useState("");
-  const targets = useMemo(
-    () => inspectionTargets(schedule),
-    [schedule],
-  );
   const shown = targets.filter(
     (item) =>
       (!terminal || item.terminal === terminal) &&
@@ -69,6 +66,7 @@ export default function OverviewTable({
           <select value={kind} onChange={(e) => setKind(e.target.value)}>
             <option value="">All items</option>
             <option value="equipment">Equipment only</option>
+            {targets.some(item => item.kind === "access-plate") && <option value="access-plate">Access plates only</option>}
             <option value="device">Devices only</option>
             <option value="terminal">Terminals only</option>
           </select>
@@ -97,7 +95,7 @@ export default function OverviewTable({
         <div className="overview-scroll">
           <table className="overview-table">
             <caption className="sr-only">
-              All equipment, devices, and terminal groups with shared documentation,
+              All equipment, access plates, devices, and terminal groups with shared documentation,
               quality, and QC progress
             </caption>
             <thead>
@@ -141,6 +139,8 @@ export default function OverviewTable({
                         >
                           {item.kind === "terminal" ? (
                             item.terminal
+                          ) : item.kind === "access-plate" ? (
+                            item.id
                           ) : (
                             <Icon name={item.kind === "equipment" ? "equipment" : "device"} size={16} />
                           )}

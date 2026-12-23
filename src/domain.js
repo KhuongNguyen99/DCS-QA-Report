@@ -23,10 +23,11 @@ export function findManualDevices(text, devices) {
   );
 }
 
-/** Stable keys shared by device and terminal QC records. */
+/** Stable inspection keys shared by the browser and the report catalog. */
 export function recordKey(kind, id) {
   if (kind === "device") return `device:${id}`;
   if (kind === "terminal") return `terminal:${String(id).trim().toUpperCase()}`;
+  if (kind === "access-plate") return `access-plate:${String(id).trim().toUpperCase()}`;
   if (kind === "equipment") return `equipment:${id}`;
   throw new RangeError(`Unknown record kind: ${kind}`);
 }
@@ -48,6 +49,10 @@ export function inspectionTargets(schedule) {
         color: group.color, device,
       })),
     ]),
+    ...(schedule.accessPlates || []).map((plate) => ({
+      ...plate, key: recordKey("access-plate", plate.id), kind: "access-plate",
+      name: `Access plate ${plate.id}`, terminal: null, cables: [], color: "#237A78",
+    })),
   ];
 }
 

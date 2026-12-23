@@ -31,9 +31,11 @@ test("equipment catalog and per-skid records are exact and independent", async (
     { key: "equipment:solenoid-box", kind: "equipment", terminal: null, label: "Solenoid Box" },
     { key: "equipment:transducer-panel", kind: "equipment", terminal: null, label: "Transducer Panel" },
   ]);
-  assert.equal((await db.query("select count(*)::int as n from public.qa_targets")).rows[0].n, 39);
+  assert.equal((await db.query("select count(*)::int as n from public.qa_targets")).rows[0].n, 47);
   for (const [key, kind, terminal, label] of [
     ["equipment:unknown", "equipment", null, "Unknown"],
+    ["access-plate:AP9", "access-plate", null, "Access plate AP9"],
+    ["access-plate:AP0", "access-plate", null, "Access plate AP0"],
     ["equipment:control-box", "equipment", null, "Wrong label"],
     ["equipment:control-box", "equipment", "A", "Control Box"],
     ["device:TEST-0001", "device", null, "TEST-0001"],
@@ -59,7 +61,7 @@ test("equipment catalog and per-skid records are exact and independent", async (
   for (const report of [a, b]) {
     const snapshot = await state(report.id);
     assert.equal(snapshot.project.revision, 1);
-    assert.equal(snapshot.records.length, 39);
+    assert.equal(snapshot.records.length, 47);
     for (const { key } of equipment) {
       const record = snapshot.records.find((row) => row.key === key);
       assert.equal(record.complete, false);

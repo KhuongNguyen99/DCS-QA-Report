@@ -20,9 +20,13 @@ await query(await readFile(new URL("../supabase/proneta-test-reports.sql", impor
 await query(await readFile(new URL("../supabase/test-setup-photos.sql", import.meta.url), "utf8"));
 const result = await query(`
   select
-    (select count(*) from public.qa_targets) = 39
-      and not exists (select 1 from public.qa_walkdowns w left join public.qa_records r on r.walkdown_id = w.id
-        group by w.id having count(r.key) <> 39) as catalog_preserved,
+    (select count(*) from public.qa_targets) = 47
+      and (select count(*) from public.qa_targets where kind = 'access-plate') = 8
+      and not exists (select 1 from public.qa_walkdowns w
+        left join public.qa_report_revisions a on a.walkdown_id = w.id and a.revision = w.revision
+        where (select count(*) from public.qa_records r where r.walkdown_id = w.id)
+          is distinct from case when w.status = 'closed' then jsonb_array_length(a.snapshot->'records') else 47 end
+      ) as catalog_preserved,
     not exists (select 1 from public.qa_walkdowns where revision < 1 or content_version < 1
       or status not in ('draft', 'closed')) as revisions_valid,
     (select count(*) = 2 and bool_and(relrowsecurity) from pg_class
