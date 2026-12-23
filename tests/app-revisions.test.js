@@ -1194,3 +1194,49 @@ test("App carries graph order into the next revision while historical PDF export
   assert.equal(h.server.calls.filter(call => call.kind === "saveTestRun").length, 0);
   assert.deepEqual(h.server.state.testRuns[0].devices, run.devices, "arrangements never reorder the stored source channels");
 });
+
+test("Report history offers one approved test run or an explicit combined PDF, even after a new draft", async t => {
+  const h = await setup(t);
+  const first = testRun();
+  const second = { ...testRun(), id: "55555555-5555-4555-8555-555555555555",
+    name: "Follow-up / retest", comment: "Archived measurements" };
+  h.server.state.testRuns = [first, second];
+  h.server.close();
+  h.server.next();
+  h.server.state.testRuns = [{ ...testRun(), name: "Live draft" }];
+  await h.notify();
+  await h.nav("Report");
+  const open = async () => {
+    await h.click(h.button("Export test reports revision 7"));
+    const picker = h.document.querySelector("dialog #export-test-run");
+    assert.ok(picker);
+    assert.deepEqual(Array.from(picker.options, o => o.textContent),
+      ["1. Valve test", "2. Follow-up / retest", "All runs in one PDF"]);
+    assert.equal(picker.value, first.id);
+    return picker;
+  };
+  const choose = async value => {
+    const picker = await open();
+    await h.window.act(async () => {
+      picker.value = value;
+      picker.dispatchEvent(new h.window.Event("change", { bubbles: true }));
+    });
+  };
+  await open();
+  await h.click(h.button("Cancel", h.document.querySelector("dialog")));
+  assert.equal(h.window.downloads.length, 0);
+  await choose(second.id);
+  await h.click(h.button("Export selected run"));
+  const selected = h.window.testPdfExports.at(-1);
+  assert.equal(selected.runId, second.id);
+  assert.equal(selected.state.project.revision, 7);
+  assert.deepEqual(copy(selected.state.testRuns), [second]);
+  assert.match(h.window.downloads.at(-1).name, /Run2-Follow-up - retest-Rev7-/);
+  await choose("");
+  await h.click(h.button("Export all runs"));
+  const combined = h.window.testPdfExports.at(-1);
+  assert.equal(combined.runId, null);
+  assert.deepEqual(copy(combined.state.testRuns), [first, second]);
+  assert.equal(h.window.downloads.length, 2);
+  assert.equal(h.server.state.testRuns[0].name, "Live draft");
+});

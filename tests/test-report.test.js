@@ -1991,3 +1991,33 @@ test("valve summary flags unresolved, ambiguous, failed, reversed and out-of-ban
     assert.match(summary,/Device failed. Open time ambiguous/);
   });
 });
+
+test("positioner calibration uses actual minimum and maximum chart samples independently of timing endpoints", async () => {
+  await withFonts(async () => {
+    const state = valveFixture(["V-3501", "V-3501-Y", "V-3561"]);
+    const run = state.testRuns[0];
+    const [standard, normallyOpen, empty] = run.devices.map(d => d.channels.at(-1).series[0]);
+    const sample = (s, value, extra = {}) => ({ timeMs: startMs + s * 1000, value, valid: true,
+      rawValue: value + " mA", sourceId: "source-log", sourceRow: 100 + s, ...extra });
+    standard.points.push(sample(17, 3.98), sample(18, 20.04), sample(19, 0, {excluded:true}), sample(20, 25, {valid:false}));
+    normallyOpen.points = [sample(1, 0, {previousValue:0}), sample(2, 19.97), sample(3, 4.05), sample(4, 19.99)];
+    empty.points = [sample(1, 0, {previousValue:0}), sample(2, 25, {excluded:true})];
+    run.graphTools.graphs = [run.graphTools.graphs[0]];
+    run.graphTools.graphs[0].name = "Renamed positioner";
+    const original = structuredClone(state);
+    const summary = async timeRanges => {
+      const pdf = await pdfContent(await createTestReportPdf({state, timeRanges}));
+      return pdf.pages.find(p => p.includes("Valve summary")).replace(/\s+/g, " ");
+    };
+    const full = await summary({});
+    assert.match(full, /Closed · Min Open · Max/);
+    assert.match(full, /V-3501-POS Opens on FB rise 3.98 mA 20.04 mA/);
+    assert.match(full, /V-3501-Y-POS Normally open 4.05 mA 19.99 mA/);
+    assert.match(full, /V-3561-POS Opens on FB rise - - No valid current readings in range/);
+    assert.doesNotMatch(full, /outside band/);
+    const cropped = await summary({ [run.id]: { [run.devices[0].id]: {startMs, endMs:startMs + 15000} } });
+    assert.match(cropped, /V-3501-POS Opens on FB rise 4.07 mA 19.80 mA/);
+    assert.match(cropped, /V-3501 2 s 3 s Passed/);
+    assert.deepEqual(state, original);
+  });
+});

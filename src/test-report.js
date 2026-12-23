@@ -1,4 +1,4 @@
-import { valveRows, CURRENT_BAND } from "./valve-summary.js";
+import { valveRows, isValvePositioner, CURRENT_BAND } from "./valve-summary.js";
 import { jsPDF } from "jspdf";
 import { revisionNumber } from "./domain.js";
 import { normalizePronetaStatus } from "./proneta-parser.js";
@@ -669,8 +669,8 @@ function valveSummary(writer, run, deviceGraphs) {
   ], rows.map(r => r.timing), { caption: "Valve travel times", reviewRows: true });
   writer.table([
     { label: "Valve", width: 93 }, { label: "Positioner", width: 105 }, { label: "Operation", width: 93 },
-    centered("Closed (~4 mA)", 92), centered("Open (~20 mA)", 92), { label: "Note", width: WIDTH - 475 },
-  ], rows.map(r => r.calibration), { caption: "Positioner calibration at the end of each stroke", reviewRows: true });
+    centered("Closed · Min", 92), centered("Open · Max", 92), { label: "Note", width: WIDTH - 475 },
+  ], rows.map(r => r.calibration), { caption: "Positioner calibration  |  Recorded range in each -POS chart  |  Closed ~4 mA, open ~20 mA", reviewRows: true });
 }
 
 function runAppendices(writer, run) {
@@ -785,9 +785,12 @@ export async function createTestReportPdf({ state, runId = null, backend, timeRa
       deviceGraphs.set(device, charts);
       const deviceTimeRange = deviceCalculationTimeRange(device, sourceRun, charts.flatMap(chart => chart.measurements));
       deviceRanges.set(device, { timeRange, deviceTimeRange });
-      for (const channel of device.channels)
-        for (const series of channel.series || [])
-          if (series.points?.length) buildTestChart(series, run.clock, { timeRange, deviceTimeRange });
+      for (const chart of charts) {
+        // Use the same plotted observations as the PDF. Axis bounds, held
+        // values and interpolated lines are not independent measurements.
+        const plot = buildTestChart(chart.series, run.clock, { timeRange, deviceTimeRange });
+        if (isValvePositioner(device, chart.series)) chart.observations = plot.points;
+      }
     }
     for (const channel of run.unassignedChannels || [])
       for (const series of channel.series || [])

@@ -26,6 +26,7 @@ import CommentPanel from "./CommentPanel.jsx";
 import QualityControl from "./QualityControl.jsx";
 import RevisionPanel, { CheckedByForm } from "./RevisionPanel.jsx";
 import TestReportsPanel from "./TestReportsPanel.jsx";
+import { formatSourceTime } from "./test-chart.js";
 import PhotoGallery from "./PhotoGallery.jsx";
 import { testTimeRangeScope, readTestTimeRanges, inheritTestTimeRanges } from "./test-time-ranges.js";
 import { testGraphOrderScope, readTestGraphOrders, inheritTestGraphOrders } from "./test-graph-order.js";
@@ -119,6 +120,42 @@ function Modal({ title, children, onClose, className = "", initialFocus }) {
   );
 }
 
+function TestExportDialog({ snapshot, onClose, onExport }) {
+  const { project, testRuns } = snapshot;
+  const [runId, setRunId] = useState(testRuns[0].id);
+  const selected = testRuns.find(run => run.id === runId);
+  return (
+    <Modal title="Export test PDF" onClose={onClose} className="auth-dialog" initialFocus="#export-test-run">
+      <form className="auth-form test-reports" onSubmit={event => {
+        event.preventDefault();
+        onExport(runId || null);
+      }}>
+        <strong>{project.skidName} · Revision {revisionNumber(project)}</strong>
+        <label>
+          Test run to export
+          <select id="export-test-run" value={runId} onChange={event => setRunId(event.target.value)}>
+            {testRuns.map((run, index) =>
+              <option key={run.id} value={run.id}>{index + 1}. {run.name}</option>)}
+            <option value="">All runs in one PDF</option>
+          </select>
+        </label>
+        {selected && <p className="test-muted">
+          {Number.isFinite(selected.clock?.startMs) && <>
+            {formatSourceTime(selected.clock.startMs, true)}{selected.clock.basis === "absolute" ? " UTC" : ""} · </>
+          }
+          {selected.devices?.length ?? 0} devices · {selected.setupPhotos?.length || 0} setup photos
+        </p>}
+        <div className="test-run-actions">
+          <button type="submit" className="button primary">
+            <Icon name="download" size={15} />{selected ? "Export selected run" : "Export all runs"}
+          </button>
+          <button type="button" className="button secondary" onClick={onClose}>Cancel</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function Status({ value, connected = true }) {
   return (
     <span className={`status ${connected ? value : "preview"}`}>
@@ -177,6 +214,7 @@ function App() {
   const [filterGroup, setFilterGroup] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
   const [reporting, setReporting] = useState("");
+  const [testExport, setTestExport] = useState(null);
   const [lastSync, setLastSync] = useState(null);
   const request = useRef(0);
   const workspaceRequest = useRef(0);
@@ -195,6 +233,7 @@ function App() {
   const activeBackend = useRef(null);
   activeBackend.current = signedIn ? backend : null;
   const inspector = workspace.inspector || state.inspector;
+  useEffect(() => { setTestExport(null); }, [backend, inspector?.id, signedIn]);
   const selectedSkid = workspace.walkdowns.find(
     (item) => item.id === selectedId,
   );
@@ -637,22 +676,33 @@ function App() {
       setPending(count => count - 1);
     }
   }
-  async function exportReport(revision = reportRevision, kind = "qc", runId = null) {
+  async function exportReport(revision = reportRevision, kind = "qc", runId = null, reviewedSnapshot = null) {
     if (!connected || exportingRef.current) return;
     exportingRef.current = true;
     setReporting("Preparing your report…");
     setError("");
     try {
-      const snapshot = await backend.loadRevision(revision);
+      const snapshot = reviewedSnapshot ?? await backend.loadRevision(revision);
       const { createInspectionPdf, approvedReportDate } = await import("./report.js");
       const generatedAt = approvedReportDate(snapshot);
+      // Choose from the immutable revision, even if the live draft has different runs.
+      const multiple = kind === "tests" && snapshot.testRuns?.length > 1;
+      if (multiple && runId === null && !reviewedSnapshot) {
+        const ids = snapshot.testRuns.map(run => run.id);
+        if (ids.some(id => typeof id !== "string" || !id.trim()) || new Set(ids).size !== ids.length)
+          throw new Error("The closed revision has missing or duplicate test run identifiers.");
+        if (activeBackend.current === backend) setTestExport({ backend, snapshot });
+        return;
+      }
+      const runs = kind === "tests" && runId !== null
+        ? snapshot.testRuns.filter(run => run.id === runId) : snapshot.testRuns || [];
       const rangeScope = testTimeRangeScope(config.url, inspector?.id, snapshot.project.walkdownId, snapshot.project.revision);
       const orderScope = testGraphOrderScope(config.url, inspector?.id, snapshot.project.walkdownId, snapshot.project.revision);
       const blob = kind === "tests"
         ? await (await import("./test-report.js")).createTestReportPdf({
-          state: snapshot, runId, backend, onProgress: setReporting,
-          timeRanges: readTestTimeRanges(rangeScope, snapshot.testRuns || [], timeRangeChanges[rangeScope]),
-          graphOrders: readTestGraphOrders(orderScope, snapshot.testRuns || [], graphOrderChanges[orderScope]),
+          state: { ...snapshot, testRuns: runs }, runId, backend, onProgress: setReporting,
+          timeRanges: readTestTimeRanges(rangeScope, runs, timeRangeChanges[rangeScope]),
+          graphOrders: readTestGraphOrders(orderScope, runs, graphOrderChanges[orderScope]),
         })
         : await createInspectionPdf({
           schedule, state: snapshot, backend, onProgress: setReporting,
@@ -664,7 +714,10 @@ function App() {
         .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
         .replace(/[. ]+$/g, "");
       const reportName = kind === "tests" ? "DCS-IO-Test-Report" : "DCS-QC-Report";
-      anchor.download = `450k-Skid-x7-${skidFilename}-${reportName}-Rev${revisionNumber(snapshot.project)}-${generatedAt.toISOString().slice(0, 10)}.pdf`;
+      const suffix = multiple && runId !== null
+        ? `-Run${snapshot.testRuns.indexOf(runs[0]) + 1}-${String(runs[0].name || "Test").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").slice(0, 48)}`
+        : "";
+      anchor.download = `450k-Skid-x7-${skidFilename}-${reportName}${suffix}-Rev${revisionNumber(snapshot.project)}-${generatedAt.toISOString().slice(0, 10)}.pdf`;
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
       setNotice(`Approved revision ${revisionNumber(snapshot.project)} exported`);
@@ -1578,6 +1631,16 @@ function App() {
           <Icon name="check" size={18} />
           {notice}
         </div>
+      )}
+      {testExport && connected && testExport.backend === backend && (
+        <TestExportDialog
+          snapshot={testExport.snapshot}
+          onClose={() => setTestExport(null)}
+          onExport={runId => {
+            setTestExport(null);
+            exportReport(testExport.snapshot.project.revision, "tests", runId, testExport.snapshot);
+          }}
+        />
       )}
       {authOpen && (
         <AuthDialog

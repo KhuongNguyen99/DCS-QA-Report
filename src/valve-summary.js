@@ -1,5 +1,5 @@
 import { getDeviceTestStatus } from "./test-device-results.js";
-import { isEventExcluded } from "./test-chart.js";
+import { formatSourceTime } from "./test-chart.js";
 
 // This is a display-only review band, not a pass/fail specification.
 export const CURRENT_BAND = 0.20;
@@ -8,6 +8,32 @@ const tagOf = value => String(value || "").toUpperCase().replace(/\s/g, "").repl
 const missing = "-";
 const time = ms => ms < 1000 ? "<1 s" : (ms / 1000) + " s";
 const current = value => value.toFixed(2) + " mA";
+
+export function isValvePositioner(device, series) {
+  return series.kind === "analog" && series.unit?.trim().toLowerCase() === "ma"
+    && tagOf(series.name) === tagOf(device.name) + "-POS";
+}
+
+function calibrationRange(positions, notes) {
+  const empty = { min: missing, max: missing };
+  if (positions.length !== 1) {
+    notes.push(positions.length ? "Multiple positioner charts." : "Positioner chart missing.");
+    return empty;
+  }
+  const points = positions[0].observations;
+  if (!points.length) {
+    notes.push("No valid current readings in range.");
+    return empty;
+  }
+  let min = Infinity, max = -Infinity;
+  for (const { value } of points) {
+    min = Math.min(min, value);
+    max = Math.max(max, value);
+  }
+  if (!near(min, 4)) notes.push("Closed current outside band.");
+  if (!near(max, 20)) notes.push("Open current outside band.");
+  return { min: current(min), max: current(max) };
+}
 
 export function valveRows(devices, chartsByDevice) {
   const rows = [];
@@ -18,8 +44,9 @@ export function valveRows(devices, chartsByDevice) {
     const dual = tag === "V-3511" || tag === "V-3541";
     const charts = chartsByDevice.get(device) || [];
     const measurements = charts.flatMap(c => c.measurements);
-    const positions = charts.filter(c => tagOf(c.series.name) === tag + "-POS" && c.series.unit?.toLowerCase() === "ma");
+    const positions = charts.filter(c => isValvePositioner(device, c.series));
     const timing = [], calibration = [];
+    const range = calibrationRange(positions, calibration);
     const status = getDeviceTestStatus(device);
     if (status !== "Passed") timing.push(status === "Failed" ? "Device failed." : "Test result pending.");
     function stroke(open) {
@@ -29,8 +56,7 @@ export function valveRows(devices, chartsByDevice) {
       const result = matches[0]?.result;
       if (matches.length !== 1 || result.status !== "resolved") {
         timing.push(label + (matches.length > 1 ? " time ambiguous." : matches.length ? " time unresolved." : " time missing."));
-        calibration.push(label + " current unavailable.");
-        return { duration: missing, reading: missing };
+        return { duration: missing };
       }
       const { start, end } = result;
       const rise = dual || open !== normallyOpen;
@@ -40,25 +66,22 @@ export function valveRows(devices, chartsByDevice) {
         timing.push(label + " feedback mismatch.");
       const valid = positions.length === 1 && end.deviceId === device.id && tagOf(end.sourceGraphName) === tag + "-POS" &&
         end.sourceUnit?.toLowerCase() === "ma" && Number.isFinite(end.value);
-      if (!valid) calibration.push(label + " positioner reading missing.");
-      else if (!near(end.value, open ? 20 : 4)) calibration.push(label + " current outside band.");
-      return { duration: time(result.durationMs), reading: valid ? current(end.value) : missing,
-        endMs: valid ? end.timeMs : null, open };
+      if (!valid) timing.push(label + " positioner endpoint missing.");
+      else if (!near(end.value, open ? 20 : 4)) timing.push(label + " endpoint outside band.");
+      return { duration: time(result.durationMs), endMs: valid ? end.timeMs : null, open };
     }
     const open = stroke(true), close = stroke(false);
-    // Do not let a reset at the end of a log overwrite a measured stroke.
+    // Flag an opposite state after the last timed stroke, independently of the extrema.
     if (positions.length === 1 && open.endMs != null && close.endMs != null) {
       const last = open.endMs > close.endMs ? open : close;
-      const series = positions[0].series;
-      const later = series.points.find((p, i) => p.timeMs > last.endMs && p.valid !== false &&
-        !isEventExcluded(series, i) && Number.isFinite(p.value) && near(p.value, last.open ? 4 : 20));
-      if (later) calibration.push("Later reading: " + current(later.value) + " at " + new Date(later.timeMs).toISOString().slice(11, 19) + ".");
+      const later = positions[0].observations.find(p => p.timeMs > last.endMs && near(p.value, last.open ? 4 : 20));
+      if (later) calibration.push("Later reading: " + current(later.value) + " at " + formatSourceTime(later.timeMs) + ".");
     }
     rows.push({
       timing: [device.name, open.duration, close.duration, status, timing.join(" ")],
       calibration: [device.name, positions.length === 1 ? positions[0].series.name : missing,
         normallyOpen ? "Normally open" : dual ? "Dual solenoid" : "Opens on FB rise",
-        close.reading, open.reading, calibration.join(" ")],
+        range.min, range.max, calibration.join(" ")],
     });
   }
   return rows;
