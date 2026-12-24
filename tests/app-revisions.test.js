@@ -732,6 +732,7 @@ test("browsers without an embedded PDF viewer get a manual link and no automatic
 test("test preview includes local edits without saving, discarding, or closing the draft", async t => {
   const h = await setup(t);
   const run = testRun();
+  run.name = "PRONETA I/O test";
   h.server.state.testRuns = [run];
   await h.notify();
   await h.nav("Test reports");
@@ -741,6 +742,9 @@ test("test preview includes local edits without saving, discarding, or closing t
   await h.click(h.button("Preview test PDF"));
   const modal = h.document.querySelector("dialog.pdf-preview");
   assert.match(modal.textContent, /Includes unsaved test edits/);
+  assert.match(modal.textContent, /I\/O test/);
+  assert.doesNotMatch(modal.textContent, /proneta/i);
+  assert.equal(h.window.testPdfExports.at(-1).state.testRuns[0].name, run.name);
   assert.equal(h.window.testPdfExports.at(-1).state.testRuns[0].comment, "Unsaved measurements");
   await h.click(h.button("Close dialog", modal));
   assert.equal(comment().value, "Unsaved measurements");
@@ -1305,7 +1309,7 @@ test("Report history offers one approved test run or an explicit combined PDF, e
   const h = await setup(t);
   const first = testRun();
   const second = { ...testRun(), id: "55555555-5555-4555-8555-555555555555",
-    name: "Follow-up / retest", comment: "Archived measurements" };
+    name: "PRONETA I/O test / retest", comment: "Archived measurements" };
   h.server.state.testRuns = [first, second];
   h.server.close();
   h.server.next();
@@ -1317,7 +1321,7 @@ test("Report history offers one approved test run or an explicit combined PDF, e
     const picker = h.document.querySelector("dialog #export-test-run");
     assert.ok(picker);
     assert.deepEqual(Array.from(picker.options, o => o.textContent),
-      ["1. Valve test", "2. Follow-up / retest", "All runs in one PDF"]);
+      ["1. Valve test", "2. I/O test / retest", "All runs in one PDF"]);
     assert.equal(picker.value, first.id);
     return picker;
   };
@@ -1337,7 +1341,7 @@ test("Report history offers one approved test run or an explicit combined PDF, e
   assert.equal(selected.runId, second.id);
   assert.equal(selected.state.project.revision, 7);
   assert.deepEqual(copy(selected.state.testRuns), [second]);
-  assert.match(h.window.downloads.at(-1).name, /Run2-Follow-up - retest-Rev7-/);
+  assert.match(h.window.downloads.at(-1).name, /Run2-I-O test - retest-Rev7-/);
   await choose("");
   await h.click(h.button("Export all runs"));
   const combined = h.window.testPdfExports.at(-1);

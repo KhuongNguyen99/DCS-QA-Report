@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { buildTestChart, formatSourceTime, formatTestValue, isDigitalOutputChannel, isTestTimeRange } from "./test-chart.js";
 import { createPointEndpoint } from "./test-graph-tools.js";
+import { importLabel } from "./test-report-labels.js";
 import "./graph-point-picker.css";
 
 export default function GraphPointPicker({ run, entry, label, timeRange, disabled = false, onChoose, onCancel }) {
@@ -29,7 +30,7 @@ export default function GraphPointPicker({ run, entry, label, timeRange, disable
     if (!disabled) container.current?.querySelector('.test-observation[role="button"]')?.focus();
   }, [entry?.deviceId, entry?.graphKey, timeRange?.startMs, timeRange?.endMs, disabled]);
   function describePoint(point) {
-    const source = run.sources?.find(item => item.id === point.sourceId)?.name || point.sourceId;
+    const source = importLabel(run.sources?.find(item => item.id === point.sourceId)?.name || point.sourceId);
     return `${formatSourceTime(point.timeMs, true, true)} · ${formatTestValue(point.value)} ${chart.unit}`
       + `${source ? ` · ${source}` : ""}${point.sourceRow != null ? ` · source row ${point.sourceRow}` : ""} · event ${point.pointIndex + 1}`;
   }

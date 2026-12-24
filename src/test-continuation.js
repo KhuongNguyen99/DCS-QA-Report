@@ -4,7 +4,7 @@ import { resolveGraphMeasurement } from "./test-graph-tools.js";
 export function previewContinuation(run, log) {
   if (log.sources.length !== 1 || log.sources[0].kind !== "log" || log.stations.length !== 1 ||
       log.unparsedEvents.length || !Number.isFinite(log.clock.startMs) || log.clock.basis !== run.clock.basis)
-    throw new Error("Choose one PRONETA event log with a matching clock and no unparsed events.");
+    throw new Error("Choose one I/O event log with a matching clock and no unparsed events.");
   const source = { ...log.sources[0], id: "log-" + log.sources[0].sha256 };
   if (run.sources.some(s => s.sha256 === source.sha256)) throw new Error("This file is already in the test run.");
   if (run.sources.length >= 20 || run.stations.some(s => s.id === source.stationId))

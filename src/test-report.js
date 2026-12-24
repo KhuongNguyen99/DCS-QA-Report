@@ -10,6 +10,7 @@ import { buildAnnotatedTestChart, deviceCalculationTimeRange, formatGraphMeasure
 import { testCommentBlocks } from "./test-comment-format.js";
 import { summarizeTestSettings } from "./test-settings-summary.js";
 import { assertManualTestStatuses, getDeviceTestStatus, hasManualTestStatus } from "./test-device-results.js";
+import { importLabel, runLabel, softwareLabel } from "./test-report-labels.js";
 
 const PAGE = { width: 792, height: 612, margin: 43.2, bottom: 548 };
 const WIDTH = PAGE.width - PAGE.margin * 2;
@@ -138,7 +139,7 @@ function resultColor(value) {
 }
 
 function stationName(run, id) {
-  return run.stations?.find((station) => station.id === id)?.name || id || "Unknown station";
+  return importLabel(run.stations?.find((station) => station.id === id)?.name || id || "Unknown station");
 }
 
 function channelLabel(channel) {
@@ -149,7 +150,7 @@ function channelLabel(channel) {
 
 function sourceLabel(run, point) {
   const source = run.sources?.find((item) => item.id === point.sourceId);
-  return `${source?.name || point.sourceId || "Unknown source"}${point.sourceRow ? `, row ${point.sourceRow}` : ""}`;
+  return `${importLabel(source?.name || point.sourceId || "Unknown source")}${point.sourceRow ? `, row ${point.sourceRow}` : ""}`;
 }
 
 function dateLabel(date) {
@@ -570,17 +571,22 @@ function channelDetails(writer, channel, run, { heading = true, deferCharts = fa
   const result = resultLabel(channel.status);
   const { rawStatus } = channel;
   const source = rawStatus && !/^\s*ok\s*$/i.test(rawStatus) ? ` (source: ${rawStatus})` : "";
-  const wiring = `${manualAssessment ? "Recorded PRONETA wiring result" : "Test Result"}: ${result}${source}`;
-  const color = resultColor(result);
+  // A manual assessment replaces the imported result. Keep a failed wiring
+  // check visible even when the inspector has passed the device.
+  const wiring = manualAssessment
+    ? (result === "Failed" ? "Wiring check: Failed" : "")
+    : `Test Result: ${result}${source}`;
+  const color = wiring ? resultColor(result) : COLOR.ink;
   const populated = (channel.series || []).filter(series => series.points?.length);
   if (deferCharts) {
     const label = heading && name !== deviceName ? name : "";
     const location = !populated.length ? details : heading && !label ? channelLabel(channel) : "";
-    writer.paragraph([label, location, wiring].filter(Boolean).join(" | "), { size: 8.5, gap: 4, lineHeight: 11, color });
+    const detail = [label, location, wiring].filter(Boolean).join(" | ");
+    if (detail) writer.paragraph(detail, { size: 8.5, gap: 4, lineHeight: 11, color });
   } else {
     if (heading) writer.heading(name);
     if (!populated.length) writer.paragraph(details, { color: COLOR.muted });
-    writer.paragraph(wiring, { bold: true, color });
+    if (wiring) writer.paragraph(wiring, { bold: true, color });
   }
   if (channel.comment) writer.paragraph(`Tester comment: ${channel.comment}`);
   if (!deferCharts) for (const series of populated) {
@@ -642,8 +648,7 @@ function runSummary(writer, run) {
     [...new Set(device.channels.map((channel) => channel.slot).filter(Number.isInteger))]
       .sort((a, b) => a - b).join(", ") || "Unspecified",
     device.channels.length, resultLabel(getDeviceTestStatus(device)),
-    ...(manualResults ? [hasManualTestStatus(device)
-      ? `Manual assessment\nPRONETA: ${resultLabel(device.status)}` : "PRONETA"] : []),
+    ...(manualResults ? [hasManualTestStatus(device) ? "Manual assessment" : "Recorded"] : []),
   ]));
 }
 
@@ -731,6 +736,9 @@ export async function createTestReportPdf({ state, runId = null, backend, previe
     if (typeof run.software?.name !== "string" || !run.software.name.trim()
       || typeof run.software?.version !== "string" || !run.software.version.trim())
       throw new Error("The saved test run is missing its software name or version.");
+    // The preview and export share a private copy, including archived runs.
+    run.name = runLabel(run.name);
+    run.software = { name: softwareLabel(run.software.name), version: importLabel(run.software.version) };
     if (!Array.isArray(run.devices) || run.devices.some((device) => !device.name || !Array.isArray(device.channels)))
       throw new Error("The saved test run has incomplete device data.");
     assertManualTestStatuses(run.devices);
@@ -889,8 +897,6 @@ export async function createTestReportPdf({ state, runId = null, backend, previe
         writer.paragraph(`Device Test Result: ${result}${manualAssessment ? " (manual assessment)" : ""}`,
           { bold: true, color: resultColor(result) });
       }
-      if (manualAssessment) writer.paragraph(`PRONETA device result: ${resultLabel(device.status)}`,
-        { size: 8.5, color: COLOR.muted, gap: 4 });
       for (const channel of device.channels) channelDetails(writer, channel, run, {
         heading: device.channels.length > 1 || channel.symbolicName !== device.name,
         deferCharts: true, deviceName: device.name, manualAssessment,

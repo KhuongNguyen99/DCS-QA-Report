@@ -1,3 +1,4 @@
+import { importLabel } from "./test-report-labels.js";
 import { pronetaSelectionLabel } from "./proneta-selection-labels.js";
 
 const switchValues = new Map([
@@ -120,7 +121,7 @@ export function summarizeTestSettings(run) {
     const module = station?.modules?.find(item => item.slot === slot);
     const parameters = module?.parameters || [];
     const shared = diagnosticSettings(parameters, module);
-    const stationLabel = station?.name || stationId || "Unknown station";
+    const stationLabel = importLabel(station?.name || stationId || "Unknown station");
     const location = { station: stationLabel.replace(/^rio-[a-z]$/i, name => name.toUpperCase()), slot: slot ?? "unspecified" };
     location.entries = members.map(channel => {
       const settings = channel.parameters || [];

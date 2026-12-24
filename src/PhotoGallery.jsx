@@ -1,3 +1,4 @@
+import { runLabel } from "./test-report-labels.js";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Icon from "./Icons.jsx";
@@ -316,7 +317,7 @@ function ScopedPhotoGallery({
     {viewed && <SetupPhotoDialog photo={viewed} index={photos.indexOf(viewed)} count={photos.length}
       getPhotoUrl={getPhotoUrl} inspection={inspection} onClose={() => setViewedId(null)} />}
     {bulkOpen && !inspection && <TestSetupBulkDialog
-      runName={run.name} skidName={skidName} scopeKey={JSON.stringify([run.walkdownId, run.id, revision])}
+      runName={runLabel(run.name)} skidName={skidName} scopeKey={JSON.stringify([run.walkdownId, run.id, revision])}
       remainingSlots={Math.max(0, MAX_PHOTOS - photos.length)} readOnly={readOnly} pending={blocked}
       onPhoto={saveBulkPhoto} onClose={() => setBulkOpen(false)} />}
   </section>;

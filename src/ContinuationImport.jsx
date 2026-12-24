@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { parsePronetaFiles } from "./proneta-parser.js";
+import { importLabel } from "./test-report-labels.js";
 import { previewContinuation, retainedDigest } from "./test-continuation.js";
 
 export function ContinuationImport({ run, disabled, save }) {
@@ -45,9 +46,9 @@ export function ContinuationImport({ run, disabled, save }) {
         }}>Preview pasted CSV</button>
       </details>
       {reading && <p role="status">Checking device names and calculations…</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{importLabel(error)}</p>}
       {review && <section aria-label="Replacement preview">
-        <p>{review.data.sources.at(-1).name} · SHA-256 <code style={{overflowWrap:"anywhere"}}>{review.data.sources.at(-1).sha256}</code></p>
+        <p>{importLabel(review.data.sources.at(-1).name)} · SHA-256 <code style={{overflowWrap:"anywhere"}}>{review.data.sources.at(-1).sha256}</code></p>
         <ul>{review.list.map(d => <li key={d.name}>{d.name} · {d.count} events</li>)}</ul>
         <p>Keep {run.devices.length - review.list.length} other devices and {review.kept} calculations unchanged.</p>
         <p>Archive the previous readings, comments and {review.archived} calculations for the listed devices. Their results remain Not tested.</p>
@@ -73,7 +74,7 @@ export function ContinuationHistory({ run }) {
   return <details className="card"><summary>Device replacement history</summary>
     <p>{message}</p>
     {run.deviceReplacements.map((entry, i) => <section key={i}>
-      <h4>{entry.source}</h4>
+      <h4>{importLabel(entry.source)}</h4>
       <p>Earlier readings and comments from test run version {entry.version}</p>
       {entry.devices.map(d => <details key={d.id}><summary>{d.name} · previous data</summary>
         <p>{d.comment}</p>

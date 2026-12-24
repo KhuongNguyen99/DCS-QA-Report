@@ -26,6 +26,7 @@ import CommentPanel from "./CommentPanel.jsx";
 import QualityControl from "./QualityControl.jsx";
 import RevisionPanel, { CheckedByForm } from "./RevisionPanel.jsx";
 import TestReportsPanel from "./TestReportsPanel.jsx";
+import { runLabel } from "./test-report-labels.js";
 import { formatSourceTime } from "./test-chart.js";
 import PhotoGallery from "./PhotoGallery.jsx";
 import { testTimeRangeScope, readTestTimeRanges, inheritTestTimeRanges } from "./test-time-ranges.js";
@@ -166,7 +167,7 @@ function TestExportDialog({ snapshot, preview, onClose, onExport }) {
           Test run to {action.toLowerCase()}
           <select id="export-test-run" value={runId} onChange={event => setRunId(event.target.value)}>
             {testRuns.map((run, index) =>
-              <option key={run.id} value={run.id}>{index + 1}. {run.name}</option>)}
+              <option key={run.id} value={run.id}>{index + 1}. {runLabel(run.name)}</option>)}
             <option value="">All runs in one PDF</option>
           </select>
         </label>
@@ -762,7 +763,7 @@ function App() {
       if (activeBackend.current !== backend) return;
       if (preview) {
         setPdfPreview({ backend, inspectorId: inspector.id, blob, project: snapshot.project, kind,
-          edited: Boolean(editedRun), runName: kind === "tests" && (runs.length > 1 ? "All runs" : runs[0]?.name) });
+          edited: Boolean(editedRun), runName: kind === "tests" && (runs.length > 1 ? "All runs" : runLabel(runs[0]?.name)) });
         return;
       }
       const url = URL.createObjectURL(blob);
@@ -773,7 +774,7 @@ function App() {
         .replace(/[. ]+$/g, "");
       const reportName = kind === "tests" ? "DCS-IO-Test-Report" : "DCS-QC-Report";
       const suffix = multiple && runId !== null
-        ? `-Run${snapshot.testRuns.indexOf(runs[0]) + 1}-${String(runs[0].name || "Test").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").slice(0, 48)}`
+        ? `-Run${snapshot.testRuns.indexOf(runs[0]) + 1}-${runLabel(runs[0].name || "Test").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").slice(0, 48)}`
         : "";
       anchor.download = `450k-Skid-x7-${skidFilename}-${reportName}${suffix}-Rev${revisionNumber(snapshot.project)}-${generatedAt.toISOString().slice(0, 10)}.pdf`;
       anchor.click();
@@ -1533,7 +1534,7 @@ function App() {
           </div>}
           {!signedIn && view === "tests" && <section className="card test-empty">
             <Icon name="equipment" size={36} />
-            <h2>PRONETA I/O test reports</h2>
+            <h2>I/O test reports</h2>
             <p>Sign in and choose a skid to import CSV results, event logs, and parameter files. Review devices and aligned graphs, then approve the revision to export.</p>
             <button type="button" className="button primary" onClick={() => setAuthOpen(true)}>Sign in to import</button>
           </section>}

@@ -4,6 +4,7 @@
  * No source files are uploaded or executable spreadsheet expressions evaluated.
  */
 import { REPEATED_IO_CHANGE_NOTE } from './proneta-notes.js';
+import { DEFAULT_TEST_SOFTWARE } from './test-report-labels.js';
 
 export const PRONETA_LIMITS = Object.freeze({
   files: 20,
@@ -74,7 +75,7 @@ export function identifyPronetaSource(name, input) {
   if (/^\s*(?:<\?xml[^>]*>\s*)?<SerializableCollectionOfIModule(?:\s|>)/i.test(first)) kind = 'parameters';
   else if (/Test Results of Station\s+/i.test(first)) kind = 'results';
   else if (/^\s*(?:="|"|)?Slot(?:"|)?\s*[,;\t]/im.test(first) && /Time Stamp/i.test(first)) kind = 'log';
-  else fail(`${name || 'File'} is not a supported PRONETA test-result CSV, I/O log CSV, or parameter .mpr file.`);
+  else fail(`${name || 'File'} is not a supported test-result CSV, I/O log CSV, or parameter .mpr file.`);
   return { name: clean(name), kind, stationHint: inferPronetaStationName(name) };
 }
 
@@ -286,7 +287,7 @@ function parseParameterSource(source, Parser, warn) {
   if (/<!\s*(?:DOCTYPE|ENTITY)\b/i.test(source.text)) fail(`${source.name}: XML document types and entities are not allowed.`);
   if (!Parser) fail('An XML parser is unavailable in this browser.');
   const document = new Parser().parseFromString(source.text, 'application/xml');
-  if (document.getElementsByTagName('parsererror').length || document.documentElement?.localName !== 'SerializableCollectionOfIModule') fail(`${source.name}: invalid or unsupported PRONETA parameter XML.`);
+  if (document.getElementsByTagName('parsererror').length || document.documentElement?.localName !== 'SerializableCollectionOfIModule') fail(`${source.name}: invalid or unsupported parameter XML.`);
   if (document.getElementsByTagName('*').length > 250000) fail(`${source.name}: XML contains too many elements.`, 'LIMIT_EXCEEDED');
   const modules = [];
   for (const element of children(document.documentElement, 'Module')) {
@@ -386,7 +387,7 @@ function parseLogSource(source, options, warn) {
   }
   const reverse = descending > ascending || (!ascending && !descending && timed.length > 1);
   if (ascending && descending) warn(`${source.name}: source timestamps are not monotonic; events were sorted chronologically, retaining same-time observations.`);
-  if (!ascending && !descending && timed.length > 1) warn(`${source.name}: all event timestamps are equal; second-resolution timestamps cannot establish their actual order. The PRONETA export row order was reversed and all observations retained.`);
+  if (!ascending && !descending && timed.length > 1) warn(`${source.name}: all event timestamps are equal; second-resolution timestamps cannot establish their actual order. The export row order was reversed and all observations retained.`);
   for (const record of records) record.order = reverse ? -record.sourceRow : record.sourceRow;
   return records;
 }
@@ -394,7 +395,7 @@ function parseLogSource(source, options, warn) {
 /** Import supported files into one immutable-on-approval report payload. */
 export async function parsePronetaFiles(files, options = {}) {
   const selected = Array.from(files || []);
-  if (!selected.length || selected.length > PRONETA_LIMITS.files) fail('Select between 1 and 20 PRONETA files.', 'LIMIT_EXCEEDED');
+  if (!selected.length || selected.length > PRONETA_LIMITS.files) fail('Select between 1 and 20 test files.', 'LIMIT_EXCEEDED');
   if (selected.reduce((sum, file) => sum + (Number(file.size) || 0), 0) > PRONETA_LIMITS.totalBytes) fail('Selected files exceed the 30 MiB combined limit.', 'LIMIT_EXCEEDED');
   const collector = warningCollector(), warn = (message) => collector.add(message);
   // Read sequentially so a large batch never holds multiple XML byte buffers.
@@ -623,8 +624,8 @@ export async function parsePronetaFiles(files, options = {}) {
   };
   if (basis === 'source-local' && allTimed.length) warn('Log timestamps have no timezone offset. Graphs share the recorded source clock; no timezone conversion or clock synchronization is inferred.');
   const run = {
-    schemaVersion: 1, name: clean(options.name) || 'PRONETA I/O test',
-    software: { name: clean(options.softwareName) || 'Siemens PRONETA Basic', version: clean(options.softwareVersion) },
+    schemaVersion: 1, name: clean(options.name) || 'I/O test',
+    software: { name: clean(options.softwareName) || DEFAULT_TEST_SOFTWARE, version: clean(options.softwareVersion) },
     clock,
     sources: sources.map(({ id, name, kind, stationId, size, sha256, duplicateOf }) => ({ id, name, kind, stationId, size, sha256, ...(duplicateOf ? { duplicateOf } : {}) })),
     stations, devices, unassignedChannels, warnings: collector.finish(), unparsedEvents,

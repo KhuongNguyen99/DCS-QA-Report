@@ -145,6 +145,19 @@ test('raw invalid readings and exact duplicates survive import without fabricate
   assert.ok(run.warnings.some((warning) => /invalid current/.test(warning)));
 });
 
+test('new imports use neutral defaults, warnings and format errors', async () => {
+  const run = await parsePronetaFiles([file('S-log.csv', log([
+    [2, 'AI 2xRTD', event('TH-1001', 0, '20 °C', '20.1 °C'), '2026-01-20 12:00:03'],
+    [2, 'AI 2xRTD', event('TH-1001', 0, '20.1 °C', '20 °C'), '2026-01-20 12:00:03'],
+  ]))]);
+  assert.equal(run.name, 'I/O test');
+  assert.equal(run.software.name, 'I/O test software');
+  assert.match(run.warnings.join(' '), /The export row order was reversed/);
+  assert.doesNotMatch(run.warnings.join(' '), /proneta/i);
+  await assert.rejects(parsePronetaFiles([]), /Select between 1 and 20 test files/);
+  await assert.rejects(parsePronetaFiles([file('other.csv', 'unrecognized')]), /not a supported test-result CSV/);
+});
+
 test('same-second back-and-forth changes remain distinct observations without claiming duplicate events', async () => {
   const run = await parsePronetaFiles([file('S-log.csv', log([
     [2, 'AI 2xRTD', event('TH-1001', 0, '20 °C', '20.1 °C'), '2026-01-20 12:00:03'],

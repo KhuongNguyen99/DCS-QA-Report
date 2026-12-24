@@ -7,6 +7,7 @@ import { revisionNumber } from "./domain.js";
 import PhotoGallery from "./PhotoGallery.jsx";
 import { parsePronetaFiles } from "./proneta-parser.js";
 import { importNoteClarification } from "./proneta-notes.js";
+import { DEFAULT_TEST_SOFTWARE, importLabel, runLabel, softwareLabel } from "./test-report-labels.js";
 import { isTestTimeRange, formatSourceTime, formatTestValue, isDigitalOutputChannel, isEventExcluded } from "./test-chart.js";
 import { buildAnnotatedTestChart, deviceCalculationTimeRange } from "./test-graph-annotations.js";
 import { testCommentDraftScope, readTestCommentDrafts, writeTestCommentDraft, removeTestCommentDraft } from "./test-comment-drafts.js";
@@ -26,7 +27,7 @@ const statusClass = (status) => status === "Passed" ? "passed" : status === "Fai
 const describeTime = (clock) => Number.isFinite(clock?.startMs) && Number.isFinite(clock?.endMs)
   ? `${formatSourceTime(clock.startMs, true)} – ${formatSourceTime(clock.endMs, true)}${clock.basis === "absolute" ? " UTC" : ""}`
   : "No timestamped events in this run";
-const EMPTY_SOFTWARE = { name: "Siemens PRONETA Basic", version: "" };
+const EMPTY_SOFTWARE = { name: DEFAULT_TEST_SOFTWARE, version: "" };
 const sourceHashes = sources => (sources || []).map(source => source.sha256.toLowerCase()).sort().join(",");
 const valveReportsFrom = run => Object.fromEntries((run?.devices || []).filter(device => device.valveReport)
   .map(device => [device.id, device.valveReport]));
@@ -35,6 +36,14 @@ const manualStatusesFrom = run => Object.fromEntries((run?.devices || []).filter
 
 function TestStatus({ status }) {
   return <span className={`test-status ${statusClass(status)}`}>{status || "Not tested"}</span>;
+}
+
+// Keep saved metadata intact on unrelated edits and avoid replacing text
+// under the cursor while the user types a new name or version.
+function MetadataInput({ value, format, onChange, ...props }) {
+  const [typing, setTyping] = useState(false);
+  return <input {...props} value={typing ? value : format(value)}
+    onChange={event => { setTyping(true); onChange(event); }} onBlur={() => setTyping(false)} />;
 }
 
 function TestComment({ title, label = title, value, onChange, disabled, editing = true }) {
@@ -428,11 +437,11 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
   const noteClarification = importNoteClarification(run.warnings);
   return <div className="test-run-detail">
     <div className="test-run-facts">
-      <div><span>Software</span><strong>{run.software?.name} {run.software?.version || "— version required"}</strong></div>
+      <div><span>Software</span><strong>{softwareLabel(run.software?.name)} {importLabel(run.software?.version) || "— version required"}</strong></div>
       <div><span>Run time span</span><strong>{describeTime(run.clock)}</strong><small>{run.clock?.basis === "absolute" ? "Graphs use UTC. Original event timestamps retain their source offsets." : run.clock?.timeZone || "Source clock, timezone not recorded"}</small></div>
       <div><span>Device results</span><strong>{counts.Passed || 0} passed · {counts.Failed || 0} failed · {counts["Not tested"] || 0} not tested</strong></div>
     </div>
-    <p className="test-meaning">Device results use your manual assessment when entered, otherwise the recorded PRONETA result. Channel results show the original wiring result. Graphs show logged signal changes in their original units.</p>
+    <p className="test-meaning">Your manual assessment takes precedence over the recorded result. Graphs show signal changes in their original units.</p>
     <ValveTables run={run} entries={graphChoices} rangeFor={id => rangeFor(id).range}
       onChange={onValveChange} disabled={commentsDisabled || graphEditorDirty} onSave={onSaveRun} closed={closed} />
     {unmatchedTools.length > 0 && <details className="test-unmatched-graph-tools" open>
@@ -446,7 +455,7 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
     {run.warnings?.length > 0 && <details className="test-import-notes" open>
       <summary>Import notes ({run.warnings.length})</summary>
       {noteClarification && <p>{noteClarification}</p>}
-      <ul>{run.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
+      <ul>{run.warnings.map((warning, index) => <li key={index}>{importLabel(warning)}</li>)}</ul>
     </details>}
     <div className="test-device-layout">
       <aside className="test-device-picker" aria-label="Tested devices">
@@ -468,11 +477,10 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
             <select id={resultId} value={hasManualTestStatus(device) ? device.manualStatus : ""}
               disabled={!onManualStatusChange || commentsDisabled || graphEditorDirty}
               onChange={event => onManualStatusChange?.(device.id, event.target.value || null)}>
-              <option value="">Use recorded result ({device.status || "Not tested"})</option>
+              <option value="">Use recorded result{!hasManualTestStatus(device) && ` (${device.status || "Not tested"})`}</option>
               <option value="Passed">Passed</option><option value="Failed">Failed</option>
             </select></div>
-            <p>{hasManualTestStatus(device) ? "Manual assessment" : "Recorded PRONETA result"}: <strong>{getDeviceTestStatus(device)}</strong>.
-              {hasManualTestStatus(device) && <> Recorded PRONETA result: <strong>{device.status || "Not tested"}</strong>.</>}
+            <p>{hasManualTestStatus(device) ? "Manual assessment" : "Recorded result"}: <strong>{getDeviceTestStatus(device)}</strong>.
               {onManualStatusChange && <> Save your selection with <strong>Save test run</strong>.</>}</p>
           </section>
           <details className="test-device-name-tools"><summary>{onGraphToolsChange ? "Rename device" : "Device display name"}</summary>
@@ -491,12 +499,15 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
             const { channel } = group;
             const station = run.stations?.find(item => item.id === channel.stationId);
             const module = station?.modules?.find(item => item.slot === channel.slot);
+            const showWiring = !hasManualTestStatus(device) || channel.status === "Failed";
             return <section className="test-channel" key={group.key}>
               <div className="test-channel-heading"><div><h4>{channel.symbolicName}</h4>
-                <p>{station?.name || channel.stationId} · Slot {channel.slot} · Channel {channel.channel}
+                <p>{importLabel(station?.name || channel.stationId)} · Slot {channel.slot} · Channel {channel.channel}
                   {channel.sourceChannel !== channel.channel && ` (CSV channel ${channel.sourceChannel})`} · {channel.role}</p>
-                {module?.name && <small>{module.name}</small>}</div><span className="test-channel-result"><small>Recorded channel result</small><TestStatus status={channel.status} /></span></div>
-              <p className="test-source-result">Recorded wiring status: <strong>{channel.rawStatus || "Not recorded"}</strong>{channel.comment ? ` · ${channel.comment}` : ""}</p>
+                {module?.name && <small>{module.name}</small>}</div>
+                {showWiring && <span className="test-channel-result"><small>Wiring check</small><TestStatus status={channel.status} /></span>}</div>
+              {showWiring && <p className="test-source-result">Wiring status: <strong>{channel.rawStatus || "Not recorded"}</strong></p>}
+              {channel.comment && <p className="test-source-result">Tester comment: {channel.comment}</p>}
               {!group.entries.length && <p className="test-muted">No signal changes were recorded for this channel in the supplied logs.</p>}
               {group.entries.map(({ key, series, seriesIndex }) =>
                 <TestSeriesChart key={key} series={series} clock={run.clock}
@@ -523,20 +534,20 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
     </div>
     <details className="test-sources"><summary>Source files and station details ({run.sources?.length || 0})</summary>
       <div className="test-table-scroll"><table><thead><tr><th>File</th><th>Type</th><th>Station</th><th>SHA-256</th></tr></thead>
-        <tbody>{(run.sources || []).map(source => <tr key={source.id}><td>{source.name}</td><td>{source.kind}</td><td>{source.stationId || "Unassigned"}</td><td className="test-hash">{source.sha256}</td></tr>)}</tbody></table></div>
-      {(run.stations || []).map(station => <div key={station.id} className="test-station"><h4>{station.name}</h4><p>Serial: {station.serialNumber || "Not supplied"} · MAC: {station.macAddress || "Not supplied"}</p>
+        <tbody>{(run.sources || []).map(source => <tr key={source.id}><td>{importLabel(source.name)}</td><td>{source.kind}</td><td>{importLabel(source.stationId) || "Unassigned"}</td><td className="test-hash">{source.sha256}</td></tr>)}</tbody></table></div>
+      {(run.stations || []).map(station => <div key={station.id} className="test-station"><h4>{importLabel(station.name)}</h4><p>Serial: {station.serialNumber || "Not supplied"} · MAC: {station.macAddress || "Not supplied"}</p>
         <div className="test-table-scroll"><table><thead><tr><th>Slot</th><th>Module</th><th>Order number</th><th>Serial number</th></tr></thead>
           <tbody>{(station.modules || []).map(module => <tr key={module.slot}><td>{module.slot}</td><td>{module.name}</td><td>{module.orderNumber || "—"}</td><td>{module.serialNumber || "—"}</td></tr>)}</tbody></table></div>
       </div>)}
     </details>
     {run.unassignedChannels?.length > 0 && <details className="test-sources"><summary>Unassigned or not applicable channels ({run.unassignedChannels.length})</summary>
       <div className="test-table-scroll"><table><thead><tr><th>Station / slot / channel</th><th>Symbolic name</th><th>Recorded status</th></tr></thead>
-        <tbody>{run.unassignedChannels.map((channel, index) => <tr key={channel.id || index}><td>{channel.stationId} / {channel.slot} / {channel.channel}</td><td>{channel.symbolicName || "Unnamed"}</td><td>{channel.rawStatus || "Not recorded"}</td></tr>)}</tbody></table></div>
+        <tbody>{run.unassignedChannels.map((channel, index) => <tr key={channel.id || index}><td>{importLabel(channel.stationId)} / {channel.slot} / {channel.channel}</td><td>{channel.symbolicName || "Unnamed"}</td><td>{channel.rawStatus || "Not recorded"}</td></tr>)}</tbody></table></div>
     </details>}
     {run.unparsedEvents?.length > 0 && <details className="test-sources"><summary>Events requiring review ({run.unparsedEvents.length})</summary>
       <p className="test-muted">These original events could not be assigned safely to a graph. Review their source time, channel, and description.</p>
       <div className="test-table-scroll"><table><thead><tr><th>Source / row</th><th>Source time</th><th>Original event</th><th>Import note</th></tr></thead>
-        <tbody>{run.unparsedEvents.map((event, index) => <tr key={index}><td>{run.sources?.find(source => source.id === event.sourceId)?.name || event.sourceId} / {event.sourceRow}</td>
+        <tbody>{run.unparsedEvents.map((event, index) => <tr key={index}><td>{importLabel(run.sources?.find(source => source.id === event.sourceId)?.name || event.sourceId)} / {event.sourceRow}</td>
           <td>{event.time || "Not recorded"}</td><td>{event.description}</td><td>{event.reason}</td></tr>)}</tbody></table></div>
     </details>}
   </div>;
@@ -949,17 +960,17 @@ function ScopedTestReportsPanel({
   return <section className="test-reports" aria-label="I/O test reports">
     <div className="card test-intro">
       <div><span className="eyebrow">SOFTWARE TEST EVIDENCE</span><h2>I/O test reports</h2>
-        <p>Import all PRONETA CSV results, event logs, and .mpr parameter files from one run together.</p></div>
+        <p>Import the CSV results, event logs, and .mpr parameter files from one run together.</p></div>
       {!readOnly && !draft && <button className="button primary" type="button" onClick={() => begin()} disabled={blocked || setupDirty || graphEditorDirty}><Icon name="upload" />Import test run</button>}
       <button type="button" className="button secondary" onClick={onReview}>Revision {revisionNumber(project)} · {project.status === "closed" ? "Approved & closed" : "Review & approve"}</button>
     </div>
     {exportProgress && <p className="test-export-progress" role="status"><span className="spinner" />{exportProgress}</p>}
-    {error && <p className="message error" role="alert">{error}</p>}
+    {error && <p className="message error" role="alert">{importLabel(error)}</p>}
     {cacheError && <p className="message error" role="alert">{cacheError}</p>}
     {graphEditorDirty && <p className="test-graph-editor-notice" role="status">Apply or cancel the open graph name or calculation editor before saving or switching devices. Keep this tab open until the editor is applied; applied changes are saved with Save test run.</p>}
     {draft && <section className="card test-import-form" aria-label="Import test run">
       <h3>{draft.runVersion ? "Edit test run" : "Import a test run"}</h3>
-      {draft.recovered && <p role="status">Recovered pending {draft.eventEdits?.length ? "comments and event edits" : "comments"}{Object.keys(draft.manualStatuses || {}).length > 0 && " and device results"} for {draft.name || "this test run"}, revision {revisionNumber(project, draft.revision)}. They remain unsaved until Save test run.</p>}
+      {draft.recovered && <p role="status">Recovered pending {draft.eventEdits?.length ? "comments and event edits" : "comments"}{Object.keys(draft.manualStatuses || {}).length > 0 && " and device results"} for {runLabel(draft.name) || "this test run"}, revision {revisionNumber(project, draft.revision)}. They remain unsaved until Save test run.</p>}
       {draft.valveReportsReset && <p role="status">Source files changed. Review the new valve readings and reapply any manual values and notes.</p>}
       {draft.manualStatusesReset && <p role="status">Manual device results were cleared because the source files changed. Review the new readings and select the results again.</p>}
       {draft.eventReplayError && <p className="field-error" role="alert">{draft.eventReplayError}</p>}
@@ -976,12 +987,12 @@ function ScopedTestReportsPanel({
             <button type="button" className="button secondary" disabled={blocked} onClick={() => setMerge(null)}>Cancel preview</button>
           </>}
       </section>}
-      {draft.recovered && draft.requiresFiles && !draft.data && <p role="status">Reselect the original source files to restore this import before saving: {draft.sources.map(source => source.name).join(", ") || "the files for this test run"}.</p>}
+      {draft.recovered && draft.requiresFiles && !draft.data && <p role="status">Reselect the original source files to restore this import before saving: {draft.sources.map(source => importLabel(source.name)).join(", ") || "the files for this test run"}.</p>}
       <fieldset disabled={blocked || readOnly || stale || graphEditorDirty}>
         <div className="test-metadata-grid">
-          <label>Test run name<input value={draft.name} maxLength={160} onChange={event => updateDraft(previous => ({ ...previous, name: event.target.value }))} /></label>
-          <label>Software name<input value={draft.software.name} maxLength={120} onChange={event => updateDraft(previous => ({ ...previous, software: { ...previous.software, name: event.target.value } }))} /></label>
-          <label>Software version<input value={draft.software.version} placeholder="Version used for this test" maxLength={80} onChange={event => updateDraft(previous => ({ ...previous, software: { ...previous.software, version: event.target.value } }))} /></label>
+          <label>Test run name<MetadataInput value={draft.name} format={runLabel} maxLength={160} onChange={event => updateDraft(previous => ({ ...previous, name: event.target.value }))} /></label>
+          <label>Software name<MetadataInput value={draft.software.name} format={softwareLabel} maxLength={120} onChange={event => updateDraft(previous => ({ ...previous, software: { ...previous.software, name: event.target.value } }))} /></label>
+          <label>Software version<MetadataInput value={draft.software.version} format={importLabel} placeholder="Version used for this test" maxLength={80} onChange={event => updateDraft(previous => ({ ...previous, software: { ...previous.software, version: event.target.value } }))} /></label>
           <div className="test-timezone-field">
             <label htmlFor={timeZoneId}>Source clock / timezone</label>
             <select id={timeZoneId} value={draft.timeZone} aria-describedby={`${timeZoneId}-help`}
@@ -999,8 +1010,8 @@ function ScopedTestReportsPanel({
         <label className="test-file-choice">{draft.data ? "Replace source files" : "Source files"}<input type="file" multiple accept=".csv,.mpr,text/csv,application/xml,text/xml" onChange={chooseFiles} /></label>
         {files.length > 0 && <div className="test-file-list">
           <p>Station names are matched automatically. For renamed files, enter their station name below, then read the files again.</p>
-          {files.map((file, index) => <label key={`${file.name}:${index}`}><span>{file.name}</span>
-            <input aria-label={`Station for ${file.name}`} placeholder="Auto-detect station" value={assignments[file.name] || ""}
+          {files.map((file, index) => <label key={`${file.name}:${index}`}><span>{importLabel(file.name)}</span>
+            <input aria-label={`Station for ${importLabel(file.name)}`} placeholder="Auto-detect station" value={assignments[file.name] || ""}
               onChange={event => { setAssignments(previous => ({ ...previous, [file.name]: event.target.value })); updateDraft(previous => ({ ...previous, data: null })); }} /></label>)}
           <button className="small-button" type="button" onClick={() => parseFiles()}>Read files again</button>
         </div>}
@@ -1036,7 +1047,7 @@ function ScopedTestReportsPanel({
     {!draft && runs.length > 0 && <div className="test-run-toolbar">
       <label>Saved test run<select disabled={blocked || setupDirty || graphEditorDirty} value={selectedRun?.id || ""} onChange={event => {
         setSelectedId(event.target.value); rememberTestSelection(cacheScope, event.target.value); setConfirmDelete(null);
-      }}>{runs.map(run => <option key={run.id} value={run.id}>{run.name}</option>)}</select></label>
+      }}>{runs.map(run => <option key={run.id} value={run.id}>{runLabel(run.name)}</option>)}</select></label>
       <div className="test-run-actions">
         {selectedRun && canEdit(selectedRun) && <>
           <button type="button" className="small-button" disabled={blocked || setupDirty || graphEditorDirty} onClick={() => begin(selectedRun)}>Edit run</button>
@@ -1057,7 +1068,7 @@ function ScopedTestReportsPanel({
       run={selectedRun} revision={project.revision} skidName={project.skidName} readOnly={!canEdit(selectedRun)} pending={blocked}
       getPhotoUrl={getPhotoUrl} onAddPhoto={onAddSetupPhoto} onUpdatePhoto={onUpdateSetupPhoto}
       onRemovePhoto={onRemoveSetupPhoto} onReorderPhotos={onReorderSetupPhotos} onDirtyChange={setSetupDirty} />}
-    {preview && <section className="card test-preview"><header><h2>{preview.name}</h2><span>{draft ? "Unsaved preview" : `Revision ${revisionNumber(project)}`}</span></header>
+    {preview && <section className="card test-preview"><header><h2>{runLabel(preview.name)}</h2><span>{draft ? "Unsaved preview" : `Revision ${revisionNumber(project)}`}</span></header>
       <TestRunDetail key={preview.id || draft?.id} run={preview} onCommentChange={canComment ? changeComment : undefined}
         closed={project.status === "closed"}
         onValveChange={canComment && !checkerRequired && project.status === "draft" ? changeValveField : undefined}

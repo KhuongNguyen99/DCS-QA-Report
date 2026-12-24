@@ -189,6 +189,8 @@ function expectSharedAxis(h, start, end) {
 test("multi-file preview leaves the software version blank and shows separate signal graphs before an explicit save", async t => {
   const h = await setup(t);
   await h.click(h.button("Import test run"));
+  assert.equal(h.field("Software name").value, "I/O test software");
+  assert.doesNotMatch(h.text(), /proneta/i);
   assert.equal(h.field("Software version").value, "");
   const picker = h.query('input[type="file"]');
   assert.equal(picker.multiple, true);
@@ -231,6 +233,30 @@ test("multi-file preview leaves the software version blank and shows separate si
   assert.match(h.text(), /Reviewed run/);
 });
 
+test("legacy labels stay out of the editor while saving an assessment preserves original metadata and comments", async t => {
+  const run = savedRun({ name: "PRONETA I/O test", warnings: ["The PRONETA export row order was reversed."] });
+  run.sources[0].name = "PrOnEtA-results.csv";
+  run.devices[0].status = "Not tested";
+  Object.assign(run.devices[0].channels[0], { status: "Not tested", rawStatus: "", comment: "Keep this note." });
+  const before = structuredClone(run), h = await setup(t, { runs: [run] });
+  assert.doesNotMatch(h.text(), /proneta/i);
+  assert.match(h.text(), /The export row order was reversed/);
+  await h.select(h.field("Test result"), "Passed");
+  assert.equal(h.field("Software name").value, "I/O test software");
+  assert.equal(h.field("Test run name").value, "I/O test");
+  assert.doesNotMatch(h.text(), /proneta/i);
+  assert.doesNotMatch(h.query(".test-device-content").textContent, /Not tested|Not recorded/);
+  assert.match(h.query(".test-device-content").textContent, /Keep this note/);
+  await h.click(h.button("Save test run"));
+  const payload = structuredClone(h.window.calls[0].payload);
+  assert.equal(payload.name, before.name);
+  assert.deepEqual(payload.software, before.software);
+  assert.deepEqual(payload.sources, before.sources);
+  assert.deepEqual(payload.devices[0].channels, before.devices[0].channels);
+  assert.deepEqual(run, before);
+  await h.settle();
+});
+
 test("manual device results update counts and search while preserving imported channel evidence", async t => {
   const run = savedRun();
   run.devices[0].status = 'Not tested'; run.devices[0].comment = '';
@@ -241,7 +267,8 @@ test("manual device results update counts and search while preserving imported c
   assert.equal(h.field('Test result').value, '');
   assert.match(h.query('.test-device-result').textContent, /Use recorded result \(Not tested\)/);
   await h.select(h.field('Test result'), 'Passed');
-  assert.match(h.query('.test-device-result p').textContent, /Manual assessment: Passed.*Recorded PRONETA result: Not tested/);
+  assert.match(h.query('.test-device-result p').textContent, /Manual assessment: Passed/);
+  assert.doesNotMatch(h.query('.test-device-result').textContent, /proneta|Not tested/i);
   assert.match(h.query('.test-run-facts').textContent, /1 passed · 1 failed · 0 not tested/);
   assert.equal(h.query('.test-device-list button .test-status').textContent, 'Passed');
   await h.fill(h.query('.test-search input'), 'Failed');
@@ -269,7 +296,7 @@ test("manual device results update counts and search while preserving imported c
   assert.equal(h.window.dirty.at(-1), false);
   await h.select(h.field('Test result'), '');
   assert.equal(h.field('Test result').value, '');
-  assert.match(h.query('.test-device-result p').textContent, /Recorded PRONETA result: Failed/);
+  assert.match(h.query('.test-device-result p').textContent, /Recorded result: Failed/);
   await h.click(h.button('Save test run'));
   assert.equal(Object.hasOwn(h.window.calls[1].payload.devices[1], 'manualStatus'), false);
   assert.equal(h.window.calls[1].payload.devices[1].status, 'Failed');

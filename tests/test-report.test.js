@@ -335,7 +335,8 @@ test("approved test PDF preserves evidence and run context while fitting each de
     assert.match(result.pages[0], /450k skid x7 - DCS\nTest Result - Skid Example\nRevision 2/);
     assert.match(result.pages[0], /November 20, 2026/);
     assert.match(result.pages[1], /Configured settings/);
-    assert.match(result.pages[0], /Software: Siemens PRONETA Basic \| Version: Version entered by tester/);
+    assert.match(result.pages[0], /Software: I\/O test software \| Version: Version entered by tester/);
+    assert.doesNotMatch(result.text, /proneta/i);
     assert.match(result.pages[0], /Run time span: 2026-11-19 19:17:00 to 2026-11-19 19:23:32/);
     assert.match(result.pages[0], /Clock: Source clock \(unspecified\)/);
     assert.match(result.pages[0], /Checked by: Nguyễn Văn An\nSigned off by: Inspector Example, Project Manager/);
@@ -344,7 +345,7 @@ test("approved test PDF preserves evidence and run context while fitting each de
     assert.doesNotMatch(result.text, /Stations and module parameters|Set parameters/);
     assert.equal(photoPlacements(result.streams[0]).length, 1, "the QC cover logo is on the first page");
     for (const text of ["I/O test report", "Skid Example", "Revision 2", "Inspector Example", "2026-11-20 11:30:00 UTC",
-      "Siemens PRONETA Basic", "Version entered by tester", "RTD-EXAMPLE", "VALVE-EXAMPLE", "Test Result: Failed (source: Error)",
+      "Version entered by tester", "RTD-EXAMPLE", "VALVE-EXAMPLE", "Test Result: Failed (source: Error)",
       "Test Result: Passed", "Celsius", "7FFFH", "synthetic-log.csv, row 3",
       "Supply voltage"])
       assert.ok(result.text.includes(text), `Missing report text: ${text}`);
@@ -376,7 +377,7 @@ test("approved test PDF preserves evidence and run context while fitting each de
   });
 });
 
-test("PDF manual device assessments show their source while retaining original PRONETA wiring results", async () => {
+test("PDF displays the selected device result once without obsolete statuses, retaining wiring failures", async () => {
   await withFonts(async () => {
     const state = closedState();
     const run = state.testRuns[0];
@@ -391,18 +392,15 @@ test("PDF manual device assessments show their source while retaining original P
     const before = structuredClone(state);
     const result = await pdfContent(await createTestReportPdf({ state }));
     const summary = result.pages.find(page => page.includes("Result source")).replace(/\s+/g, " ");
-    assert.match(summary, /RTD-EXAMPLE 3 1 Passed Manual assessment PRONETA: Failed/);
-    assert.match(summary, /VALVE-EXAMPLE 1 1 Failed Manual assessment PRONETA: Not tested/);
-    assert.match(summary, /RECORDED-ONLY 1 1 Passed PRONETA/);
+    assert.match(summary, /RTD-EXAMPLE 3 1 Passed Manual assessment VALVE-EXAMPLE 1 1 Failed Manual assessment RECORDED-ONLY 1 1 Passed Recorded/);
+    assert.doesNotMatch(result.text, /proneta|Not tested|device result:|recorded wiring result/i);
     const passed = result.pages.find(page => page.includes("Device Test Result: Passed (manual assessment)"));
     const failed = result.pages.find(page => page.includes("Device Test Result: Failed (manual assessment)"));
     assert.ok(passed, "a manual result is explicit even for a single-channel device");
     assert.ok(failed);
-    assert.match(passed, /PRONETA device result: Failed/);
-    assert.match(passed, /Recorded PRONETA wiring result: Failed \(source: Error\)/);
+    assert.match(passed, /Wiring check: Failed/);
     assert.match(passed, /Investigate the wiring before retest\./);
-    assert.match(failed, /PRONETA device result: Not tested/);
-    assert.match(failed, /Recorded PRONETA wiring result: Not tested/);
+    assert.doesNotMatch(failed, /Wiring check|source: Error/);
     assert.ok(result.pages.some(page => page.includes("RECORDED-ONLY") && page.includes("Test Result: Passed")
       && !page.includes("manual assessment")), "the unassessed device keeps its recorded result");
     for (const [status, rgb] of [["Passed", [31, 105, 57]], ["Failed", [170, 49, 43]]]) {
@@ -412,9 +410,37 @@ test("PDF manual device assessments show their source while retaining original P
     assert.deepEqual(state, before, "manual result rendering leaves all imported statuses, channels and observations intact");
     delete run.devices[0].manualStatus; delete run.devices[1].manualStatus;
     const legacy = await pdfContent(await createTestReportPdf({ state }));
-    assert.doesNotMatch(legacy.text, /manual assessment|Result source|PRONETA device result/);
+    assert.doesNotMatch(legacy.text, /manual assessment|Result source|proneta/i);
     assert.match(legacy.text, /Test Result: Failed \(source: Error\)/);
     assert.match(legacy.text, /Test Result: Not tested/);
+  });
+});
+
+test("draft and archived PDFs use neutral legacy titles, version labels and source names without modifying evidence", async () => {
+  await withFonts(async () => {
+    const state = closedState();
+    const run = state.testRuns[0];
+    run.name = "PRONETA I/O test";
+    run.software = { name: "Proneta Basic", version: "3.9" };
+    run.sources[1].name = "PRONETA-log.csv";
+    run.stations[0].name = "proneta-Station";
+    run.devices[1].manualStatus = "Passed";
+    run.devices[1].status = "Not tested";
+    Object.assign(run.devices[1].channels[0], { status: "Not tested", rawStatus: "", comment: "Check complete." });
+    const second = runFixture("second");
+    second.software.name = "Other test suite";
+    state.testRuns.push(second);
+    for (const preview of [false, true]) {
+      if (preview) state.project.status = "draft";
+      const before = structuredClone(state), progress = [];
+      const result = await pdfContent(await createTestReportPdf({ state, preview, onProgress: step => progress.push(step) }));
+      assert.doesNotMatch(result.text + progress.join(" "), /proneta|not tested/i);
+      assert.match(result.pages[0], /I\/O test/);
+      assert.match(result.text, /Other test suite/);
+      assert.match(result.text, /IO-log.csv, row 3/);
+      assert.match(result.text, /Tester comment: Check complete\./);
+      assert.deepEqual(state, before);
+    }
   });
 });
 
@@ -560,7 +586,8 @@ test("export captures the approved payload before asynchronous font loading", as
     assert.match(result.text, /Approved device review comment/);
     assert.match(result.text, /Device Test Result: Passed \(manual assessment\)/);
     assert.doesNotMatch(result.text, /Device Test Result: Failed \(manual assessment\)/);
-    assert.match(result.text, /Recorded PRONETA wiring result: Failed \(source: Error\)/);
+    assert.match(result.text, /Wiring check: Failed/);
+    assert.doesNotMatch(result.text, /proneta/i);
     assert.match(result.pages[0], /Checked by: Saved Checker\nSigned off by: Saved Signatory, Saved Title/);
     assert.doesNotMatch(result.text, /Removed events|EXCLUDED-AT-EXPORT|Mutated|Revision 99/);
   } finally { globalThis.fetch = original; }
@@ -651,7 +678,7 @@ test("runs without selected parameters omit the configured settings section", as
       channel.parameters = [{ name: "Reaction to CPU STOP", value: "0" }];
     const result = await pdfContent(await createTestReportPdf({ state }));
     assert.doesNotMatch(result.text, /Configured settings|Stations and module parameters/);
-    assert.match(result.pages[0], /Software: Siemens PRONETA Basic/);
+    assert.match(result.pages[0], /Software: I\/O test software/);
     assert.match(result.pages[1], /Device name/);
   });
 });
