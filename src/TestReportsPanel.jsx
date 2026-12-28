@@ -3,7 +3,7 @@ import { ContinuationImport, ContinuationHistory } from "./ContinuationImport.js
 import Icon from "./Icons.jsx";
 import ValveTables from "./ValveTables.jsx";
 import { applicableChannel, isValve } from "./valve-summary.js";
-import { valveTracks, feedbackTriggers, electricalTicks } from "./valve-timing.js";
+import { valveTracks, feedbackTriggers, electricalTicks, alignedCommandEdges, ALIGNMENT_LABEL } from "./valve-timing.js";
 import { assertValveReports, VALVE_FIELDS } from "./valve-edits.js";
 import { revisionNumber } from "./domain.js";
 import PhotoGallery from "./PhotoGallery.jsx";
@@ -301,7 +301,7 @@ function ChartTraces({ chart, series, canPick, picker, pick, timing = false, sho
       onClick={canPick ? () => pick(point) : undefined} onKeyDown={event => {
         if (canPick && ["Enter", " "].includes(event.key)) { event.preventDefault(); pick(point); }
       }}>
-      <title>{formatSourceTime(point.timeMs, true)}: {formatTestValue(point.value)} {series.unit} · source row {point.sourceRow}</title>
+      <title>{point.loggedTimeMs !== undefined && `Logged at ${formatSourceTime(point.loggedTimeMs, true)} · Shown at `}{formatSourceTime(point.timeMs, true)}: {formatTestValue(point.value)} {series.unit} · source row {point.sourceRow}</title>
     </circle>)}
     {chart.invalidPoints.filter(point => point.x !== null).map((point, index) =>
       <path key={`invalid-${index}`} d={`M${point.x - 4} ${plot.top + plot.height - 4}l8 8m-8 0l8 -8`} className="test-invalid-observation">
@@ -328,7 +328,7 @@ function buildValveDiagram(run, device, entries, timeRange, deviceTimeRange) {
       measurement, result: resolveGraphMeasurement(run, measurement),
     }));
     const height = role === "POS" ? 145 : signals.length > 3 ? 64 : 91;
-    const geometry = buildAnnotatedTestChart(chart.series, run.clock, {
+    const geometry = buildAnnotatedTestChart(signal.plotSeries, run.clock, {
       width, height, padding: { left: 215, right: 42, top: 0, bottom: 0 },
       tickCount: 7, style: settings.style || "auto", measurements, timeRange, deviceTimeRange,
       showInitialState: isDigitalOutputChannel(chart.channel),
@@ -339,14 +339,15 @@ function buildValveDiagram(run, device, entries, timeRange, deviceTimeRange) {
   });
   const bottom = top - gap;
   const height = bottom + (rows[0].geometry.xTicks.some(tick => tick.dateLabel) ? 49 : 35);
-  return { width, height, bottom, rows, triggers: feedbackTriggers(rows) };
+  return { width, height, bottom, rows, triggers: feedbackTriggers(rows), aligned: alignedCommandEdges(rows) };
 }
 
 function ValveDiagram({ diagram, name, clock }) {
-  const { width, height, bottom, rows, triggers } = diagram;
+  const { width, height, bottom, rows, triggers, aligned } = diagram;
   const { startMs, endMs } = rows[0].geometry.domain;
   return <figure className="valve-timing">
     <figcaption><strong>Valve timing diagram</strong>
+      {aligned.length > 0 && <span className="valve-alignment-key">{ALIGNMENT_LABEL}</span>}
       {triggers.size > 0 && <span><i aria-hidden="true" />Feedback trigger</span>}
     </figcaption>
     <div className="test-chart-scroll" tabIndex={0} role="region" aria-label={name + " timing diagram"}>
@@ -372,6 +373,10 @@ function ValveDiagram({ diagram, name, clock }) {
             {[...markers].map(y => <circle key={y} cx={x} cy={y} r="4" />)}
           </g>)}
         </g>
+        {aligned.map(({ x, y, loggedTimeMs, timeMs }) =>
+          <rect className="valve-aligned-edge" key={x + ":" + y} x={x - 4} y={y - 4} width="8" height="8">
+            <title>Logged at {formatSourceTime(loggedTimeMs, true)} · Shown at {formatSourceTime(timeMs, true)}</title>
+          </rect>)}
         {rows.map(({ chart, geometry, top }) => <g key={chart.graphKey} transform={`translate(0 ${top})`}>
           <GraphCalculationAnnotations chart={geometry} triggers={triggers} />
         </g>)}

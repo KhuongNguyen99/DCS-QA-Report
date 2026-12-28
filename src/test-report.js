@@ -1,4 +1,4 @@
-import { valveTracks, feedbackTriggers, electricalTicks } from "./valve-timing.js";
+import { valveTracks, feedbackTriggers, electricalTicks, alignedCommandEdges, ALIGNMENT_LABEL } from "./valve-timing.js";
 import { valveRows, isValvePositioner, isNotApplicable, applicableChannel, CURRENT_BAND } from "./valve-summary.js";
 import { jsPDF } from "jspdf";
 import { revisionNumber } from "./domain.js";
@@ -382,7 +382,7 @@ function reportWriter(doc, y) {
     const labelWidth = 132, left = PAGE.margin + labelWidth, gap = 13;
     const padding = { left: 46, right: 23, top: 0, bottom: 0 };
     const dense = signals.length > 3;
-    const tracks = signals.map(({ chart, role, title, source }) => {
+    const tracks = signals.map(({ chart, role, title, source, plotSeries }) => {
       const labels = [];
       function add(text, size, bold = false) {
         textStyle(doc, size, bold);
@@ -397,7 +397,7 @@ function reportWriter(doc, y) {
       const height = Math.max(labelHeight, role === "POS" ? (dense ? 86 : 121) : (dense ? 40 : 72));
       function plot(measurements) {
         textStyle(doc, 8, true);
-        return buildAnnotatedTestChart(chart.series, clock, {
+        return buildAnnotatedTestChart(plotSeries, clock, {
           width: WIDTH - labelWidth, height, padding, tickCount: 7, timeRange, deviceTimeRange,
           showInitialState: chart.showInitialState, style: chart.style, measurements,
           annotationFontSize: 8, annotationLineHeight: 11,
@@ -470,6 +470,17 @@ function reportWriter(doc, y) {
         doc.circle(key, y + 7, 2.5, "FD");
         for (const [x, markers] of triggers)
           for (const marker of markers) doc.circle(left + x, y + marker, 2.6, "FD");
+      }
+      const aligned = alignedCommandEdges(rows);
+      if (aligned.length) {
+        textStyle(doc, 8.5, true, COLOR.blue);
+        const key = PAGE.width / 2 - doc.getTextWidth(ALIGNMENT_LABEL) / 2;
+        doc.text(ALIGNMENT_LABEL, key, y + 10);
+        doc.setDrawColor(...COLOR.blue);
+        doc.setFillColor(255, 255, 255);
+        doc.setLineWidth(1.25);
+        doc.rect(key - 11, y + 4.5, 5, 5, "FD");
+        for (const point of aligned) doc.rect(left + point.x - 2.5, y + point.y - 2.5, 5, 5, "FD");
       }
       for (const row of rows) drawAnnotations(row.geometry, left, y + row.top, triggers);
       y += bottom + axisHeight;

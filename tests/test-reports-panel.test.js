@@ -2455,6 +2455,11 @@ test("V-3511 uses one timing diagram with aligned feedback triggers, editable si
   assert.equal(triggers().length, 2);
   assert.match(diagram().textContent, /Open Time: 13 s/);
   assert.match(diagram().textContent, /Close Time: 14 s/);
+  assert.match(diagram().textContent, /Command edge shown 1 s later to match feedback/);
+  assert.equal(diagram().querySelectorAll(".valve-aligned-edge").length, 2);
+  const pointXs = row => Array.from(row.querySelectorAll(".test-observation"), point => point.getAttribute("cx"));
+  assert.deepEqual(pointXs(rows[0]), pointXs(rows[1]));
+  assert.deepEqual(pointXs(rows[2]), pointXs(rows[3]));
   for (const [index, fb] of [rows[3], rows[1]].entries()) {
     const line = triggers().sort((a,b) => Number(a.getAttribute("x1")) - Number(b.getAttribute("x1")))[index];
     const x = line.getAttribute("x1");
@@ -2464,6 +2469,10 @@ test("V-3511 uses one timing diagram with aligned feedback triggers, editable si
   }
   await applyRange(h, 5000, 40000);
   assert.equal(triggers().length, 1);
+  assert.equal(diagram().querySelectorAll(".valve-aligned-edge").length, 1);
+  await applyRange(h, 5000, 30000);
+  assert.equal(diagram().querySelectorAll(".valve-aligned-edge").length, 0);
+  assert.doesNotMatch(diagram().textContent, /Command edge shown/);
   assert.match(diagram().textContent, /Open Time: 13 s/);
   await h.click(h.button("Reset to auto"));
   assert.equal(triggers().length, 2);
@@ -2471,6 +2480,9 @@ test("V-3511 uses one timing diagram with aligned feedback triggers, editable si
   await h.click(details.querySelector("summary"));
   assert.ok(details.open);
   assert.equal(details.querySelectorAll(".test-chart").length, 5);
+  const rawOpen = details.querySelectorAll(".test-chart")[1];
+  assert.match(rawOpen.querySelector(".test-observation title").textContent, /12:00:01/);
+  assert.match(diagram().querySelector('[data-signal="OPEN"] .test-observation title').textContent, /12:00:01.*12:00:02/);
   assert.ok(details.querySelector(".test-graph-tools-editor"));
   assert.ok(details.querySelector(".test-events"));
   assert.deepEqual(run, before);

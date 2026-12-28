@@ -6,6 +6,7 @@ import { inflateSync } from "node:zlib";
 import { createTestReportPdf } from "../src/test-report.js";
 import { createInspectionPdf } from "../src/report.js";
 import { deviceGraphEntries } from "../src/test-graph-order.js";
+import { valveTracks } from "../src/valve-timing.js";
 import { buildTestChart, deviceChartTimeRange, formatSourceTime } from "../src/test-chart.js";
 import { createPointEndpoint, emptyGraphTools, resolveGraphMeasurement } from "../src/test-graph-tools.js";
 import { buildAnnotatedTestChart, deviceCalculationTimeRange, formatGraphMeasurementResult } from "../src/test-graph-annotations.js";
@@ -2323,18 +2324,70 @@ test("legacy operation labels export in the combined table without reclassifying
   });
 });
 
+test("command alignment pairs only unambiguous one-second feedback transitions and preserves source data", () => {
+  const deviceName = "V-3501-Y";
+  function track(suffix, kind, unit, events) {
+    const name = deviceName + suffix;
+    const points = events.map(([s, previousValue, value, extra]) =>
+      ({ timeMs: s * 1000, previousValue, value, valid: true, ...extra }));
+    return { name, deviceName, series: { name, kind, unit, points } };
+  }
+  function plot(commands, feedback, { unit = "V", duplicate = false } = {}) {
+    const charts = [
+      track("", "digital", "", commands),
+      track("_FB", unit ? "analog" : "digital", unit, feedback),
+      track("-POS", "analog", "mA", [[0, 20, 20]]),
+    ];
+    if (duplicate) charts.push(structuredClone(charts[1]));
+    const before = structuredClone(charts);
+    const times = valveTracks(charts)[0].plotSeries.points.map(p => p.timeMs / 1000);
+    assert.deepEqual(charts, before);
+    return times;
+  }
+  const commands = [[1, 0, 1], [6, 1, 0]];
+  const delayed = [[2, 0, 0.3], [7, 0.3, 0]];
+  // Multiple voltage samples can occur within the same second.
+  assert.deepEqual(plot(commands, [[2, 0, 0.24], [2, 0.24, 0.3], [7, 0.3, 0.13], [7, 0.13, 0]]), [2, 7]);
+  assert.deepEqual(plot(commands, [[2, 0, 300], [7, 300, 0]], { unit: "mV" }), [2, 7]);
+  assert.deepEqual(plot(commands, [[2, 0, 1], [6, 1, 0]], { unit: "" }), [2, 6]);
+  assert.deepEqual(plot([...commands, [10, 0, 1]], [...delayed, [11, 0, 0.3]]), [2, 7, 11]);
+  assert.deepEqual(plot(commands, [[3, 0, 0.3], [6, 0.3, 0]]), [1, 6]);
+  assert.deepEqual(plot(commands, [[2, 0.3, 0], [7, 0, 0.3]]), [1, 6]);
+  assert.deepEqual(plot(commands, [[2, 0, 0.1], [7, 0.3, 0.26]]), [1, 6]);
+  assert.deepEqual(plot(commands, [[2, 0, 0.3, { excluded: true }], [7, 0.3, 0, { valid: false }]]), [1, 6]);
+  assert.deepEqual(plot(commands, delayed, { duplicate: true }), [1, 6]);
+  assert.deepEqual(plot(commands, [[2, 0, 0.3], [2, 0.3, 0]]), [1, 6]);
+  assert.deepEqual(plot(commands, [[2, 0, 0.3], [7.1, 0.3, 0]]), [1, 6]);
+  assert.deepEqual(plot([[1, 0, 1], [2, 1, 0]], [[2, 0, 0.3]]), [1, 2]);
+});
+
 test("V-3511 spaced CLOSE tags and feedback aliases use all five timing tracks", async () => {
   await withFonts(async () => {
     const state = closedState();
     withValve3511(state.testRuns[0]);
     const before = structuredClone(state);
     const pdf = await pdfContent(await createTestReportPdf({ state }));
-    const { page, rows, guides } = readDiagram(pdf, "V-3511");
+    const { page, rows, guides, lines, at } = readDiagram(pdf, "V-3511");
     assert.equal(rows.length, 5);
     assert.equal(guides.length, 2);
     assert.match(page, /V-3511-CLOSE\n/);
     assert.match(page, /Open Time: 13 s/);
     assert.match(page, /Close Time: 14 s/);
+    assert.match(page, /Command edge shown 1 s later to match feedback/);
+    const edges = rows.slice(0, 4).map(row => lines.filter(line =>
+      line.from.x === line.to.x && !line.dash.length && line.color[0] < 0.15 &&
+      Math.abs(line.from.y - line.to.y) > 20 && line.from.y <= row.top && line.from.y >= row.bottom
+    ).map(line => line.from.x));
+    // The opening command rises 1 s early and the closing command falls
+    // 1 s early. Neither of the two already synchronous edges should move.
+    assert.deepEqual(edges[0], edges[1]);
+    assert.deepEqual(edges[2], edges[3]);
+    assert.deepEqual(edges[2][0], guides[0].from.x);
+    assert.deepEqual(edges[0][0], guides[1].from.x);
+    const run = state.testRuns[0];
+    const { startMs, endMs } = deviceChartTimeRange(run.devices[0], run.clock);
+    const closeFall = run.clock.startMs + 39000;
+    assert.ok(Math.abs(edges[0][1] - at((closeFall - startMs) / (endMs - startMs))) < 0.01);
     assert.deepEqual(state, before);
   });
 });

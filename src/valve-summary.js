@@ -5,6 +5,7 @@ import { formatSourceTime } from "./test-chart.js";
 
 // This is a display-only review band, not a pass/fail specification.
 export const CURRENT_BAND = 0.20;
+export const feedbackAtTarget = (volts, high) => high ? volts > 0.25 : volts < 0.2;
 const near = (value, target) => Math.abs(value - target) <= CURRENT_BAND + 1e-9;
 // The parser groups tags without spaces. Apply the same convention to
 // imported channel names when matching charts and calculation endpoints.
@@ -83,7 +84,7 @@ export function valveRows(devices, chartsByDevice) {
       const rise = selected.dual || open !== selected.normallyOpen;
       const expectedTag = tag + (selected.dual ? "-" + label.toUpperCase() : "") + "-FB";
       if (start.deviceId !== device.id || valveTag(start.sourceGraphName) !== expectedTag ||
-          start.sourceUnit?.toLowerCase() !== "v" || !(rise ? start.value > 0.25 : start.value < 0.2))
+          start.sourceUnit?.toLowerCase() !== "v" || !feedbackAtTarget(start.value, rise))
         timing.push(label + " feedback mismatch.");
       const valid = positions.length === 1 && end.deviceId === device.id && valveTag(end.sourceGraphName) === tag + "-POS" &&
         end.sourceUnit?.toLowerCase() === "ma" && Number.isFinite(end.value);

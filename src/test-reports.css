@@ -166,6 +166,9 @@
 .valve-timing .test-observation { fill: #186ca1; }
 .valve-trigger { stroke: #b44e0d; stroke-width: 1.6; stroke-dasharray: 6 4; }
 .valve-trigger-markers circle { stroke: #b44e0d; stroke-width: 2.2; fill: white; }
+.valve-timing figcaption .valve-alignment-key { color: #186ca1; }
+.valve-alignment-key::before { content: ""; flex: none; width: 7px; height: 7px; border: 2px solid; }
+.valve-aligned-edge { stroke: #186ca1; stroke-width: 2; fill: white; }
 .valve-signal-details { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 7px; }
 .valve-signal-details > summary { font-size: 13px; font-weight: 600; color: var(--green); cursor: pointer; }
 .test-gridline { stroke: #e2e7df; stroke-width: 1; }
