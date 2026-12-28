@@ -485,6 +485,7 @@ test("instrument summary replaces PD, DP and TH pages without changing valve cap
     }));
     const [dp, pd, th] = run.devices.map(device => device.channels[0].series[0]);
     const point = (value, extra) => ({ timeMs: startMs, value, valid: true, ...extra });
+    run.devices[0].comment = "No abnormalities detected.";
     dp.points = [point(4), point(5.07), point(2, { excluded: true })];
     pd.points = [point(4), point(null, { valid: false })];
     th.points = [point(11.5)];
@@ -494,8 +495,8 @@ test("instrument summary replaces PD, DP and TH pages without changing valve cap
     const pages = result.pages.filter(page => page.includes("Instrument Summary"));
     assert.equal(pages.length, 1);
     const summary = pages[0].replace(/\s+/g, " ");
-    assert.match(summary, /Label Device Stable value Unit/);
-    assert.match(summary, /DP-3500#1 Differential pressure transducer 5\.07 mA/);
+    assert.match(summary, /Label Device Stable value Unit Notes/);
+    assert.match(summary, /DP-3500#1 Differential pressure transducer 5\.07 mA No abnormalities detected\./);
     assert.match(summary, /PD-3500#1 Pressure transducer 4\.00 mA/);
     assert.match(summary, /TH-3510 RTD 11\.5 °C/);
     assert.match(summary, /TH-3550 RTD [-—] [-—]/);
@@ -2282,10 +2283,12 @@ test("valve PDF shows 13 travel and calibration rows, correct feedback direction
     assert.match(page, /Positioner calibration and valve travel times/);
     assert.equal(page.match(/^Valve$/gm).length, 1, "one header for both sets of readings");
     assert.equal(page.match(/^V-[\d#Y-]+$/gm).length, 13, "one row per valve");
-    assert.match(page, /V-3501-Y\nV-3501-Y-POS\nNO - Spring load\n4.00 mA\n19.98 mA\n1 s\n1 s\nPassed\nCalibration - Later reading: 4.00 mA/);
+    assert.match(page, /Opening\nClosing\nNotes/);
+    assert.doesNotMatch(page, /^(Result|Passed|Failed)$/m);
+    assert.match(page, /V-3501-Y\nV-3501-Y-POS\nNO - Spring load\n4.00 mA\n19.98 mA\n1 s\n1 s\nCalibration - Later reading: 4.00 mA/);
     assert.match(page, /V-3571-Y-POS\nNC - Spring load\n4.07 mA\n19.80 mA\n<1 s\n3 s/);
     for (const tag of ["V-3511", "V-3541"]) {
-      assert.ok(page.includes(tag + "-POS\ndual solenoids\n4.07 mA\n19.80 mA\n2 s\n3 s\nPassed"));
+      assert.ok(page.includes(tag + "-POS\ndual solenoids\n4.07 mA\n19.80 mA\n2 s\n3 s"));
       assert.ok(page.includes(tag + "-Y-POS\nNC - Spring load"));
     }
     assert.equal(page.match(/dual solenoids/g).length, 2);
@@ -2340,11 +2343,11 @@ test("positioner calibration uses actual minimum and maximum chart samples indep
     assert.match(full, /Closed Current Open Current Opening Closing/);
     assert.match(full, /V-3501-POS NC - Spring load 3.98 mA 20.04 mA/);
     assert.match(full, /V-3501-Y-POS NO - Spring load 4.05 mA 19.99 mA/);
-    assert.match(full, /V-3561-POS NC - Spring load - - - - Passed Calibration - No valid current readings in range/);
+    assert.match(full, /V-3561-POS NC - Spring load - - - - Calibration - No valid current readings in range/);
     assert.doesNotMatch(full, /outside band/);
     const cropped = await summary({ [run.id]: { [run.devices[0].id]: {startMs, endMs:startMs + 15000} } });
     assert.match(cropped, /V-3501-POS NC - Spring load 4.07 mA 19.80 mA/);
-    assert.match(cropped, /19.80 mA 2 s 3 s Passed/);
+    assert.match(cropped, /19.80 mA 2 s 3 s/);
     assert.deepEqual(state, original);
   });
 });
@@ -2362,11 +2365,11 @@ test("manual valve report values and notes appear in the selected PDF without ch
     const page = pdf.pages.findIndex(p => p.includes("Valve summary"));
     const summary = pdf.pages[page].replace(/\s+/g, " ");
     assert.match(summary, /\* Manual entry/);
-    assert.match(summary, /V-3501 POS-A \* NC - Spring load 4.11 mA \* 20.03 mA \* 2 s 3 s Passed/);
+    assert.match(summary, /V-3501 POS-A \* NC - Spring load 4.11 mA \* 20.03 mA \* 2 s 3 s/);
     assert.match(summary, /Calibration - Bench check complete\. \* Travel - Repeatable stroke\. \*/);
     assert.match(summary, /NO - Spring load 4.00 mA 19.98 mA/);
     assert.doesNotMatch(summary, /Later reading/);
-    assert.match(summary, /18.50 mA \* 2 s 3 s Passed Calibration - Open current outside band/);
+    assert.match(summary, /18.50 mA \* 2 s 3 s Calibration - Open current outside band/);
     assert.equal(pdfFilledRectangles(pdf.streams[page]).length, 1, "only the column header is shaded");
     assert.deepEqual(state, before);
     normal.valveReport.closedMa = "oops";

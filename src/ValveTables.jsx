@@ -96,7 +96,7 @@ export default function ValveTables({ run, entries, rangeFor, onChange, disabled
             <thead><tr>
               <th scope="col">Valve</th>
               {calibrationFields.map(key => <th key={key} scope="col">{columnHeading(key)}</th>)}
-              <th scope="col">Opening</th><th scope="col">Closing</th><th scope="col">Result</th><th scope="col">Notes</th>
+              <th scope="col">Opening</th><th scope="col">Closing</th><th scope="col">Notes</th>
             </tr></thead>
             <tbody>{rows.map(row => (
               <tr key={row.device.id} className={row.review ? "valve-review" : ""}>
@@ -106,7 +106,6 @@ export default function ValveTables({ run, entries, rangeFor, onChange, disabled
                 </td>)}
                 <td data-label="Opening">{row.opening}</td>
                 <td data-label="Closing">{row.closing}</td>
-                <td data-label="Result">{row.status}</td>
                 <td data-label="Notes"><div className="valve-notes">
                   <ValveField field="calibrationNote" row={row} onChange={onChange} disabled={disabled} />
                   <ValveField field="travelNote" row={row} onChange={onChange} disabled={disabled} />

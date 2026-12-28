@@ -126,9 +126,9 @@ export function valveRows(devices, chartsByDevice) {
     rows.push({
       device, auto, values, manual: Object.keys(edits).length > 0,
       review: timing.length > 0 || calibration.length > 0,
-      opening: open.duration, closing: close.duration, status,
+      opening: open.duration, closing: close.duration,
       cells: [device.name, cell("positioner"), cell("operation"), cell("closedMa", " mA"),
-        cell("openMa", " mA"), open.duration, close.duration, status, notes],
+        cell("openMa", " mA"), open.duration, close.duration, notes],
     });
   }
   return rows;

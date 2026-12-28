@@ -801,9 +801,9 @@ function instrumentSummary(writer, run) {
   if (!rows.length) return;
   writer.page("Instrument Summary");
   writer.paragraph(run.name, { size: 9, color: COLOR.muted, gap: 10 });
-  const widths = [145, WIDTH - 375, 130, 100];
+  const widths = [94, 165, 83, 50, WIDTH - 392];
   writer.table(instrumentColumns.map((label, i) => ({
-    label, width: widths[i], align: i >= 2 ? "center" : "left", unit: label === "Unit",
+    label, width: widths[i], align: i === 2 || i === 3 ? "center" : "left", unit: label === "Unit",
   })), rows);
 }
 
@@ -822,7 +822,7 @@ function valveSummary(writer, run, deviceGraphs) {
   writer.table([
     { label: "Valve", width: 58 }, { label: "Positioner", width: 78 }, { label: "Operation", width: 88 },
     centered(VALVE_FIELDS.closedMa.heading, 68), centered(VALVE_FIELDS.openMa.heading, 68),
-    centered("Opening", 48), centered("Closing", 48), centered("Result", 50), { label: "Notes", width: WIDTH - 506 },
+    centered("Opening", 48), centered("Closing", 48), { label: "Notes", width: WIDTH - 456 },
   ], rows.map(row => row.cells), {
     caption: "Positioner calibration and valve travel times",
     compact: true,

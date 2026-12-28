@@ -276,8 +276,9 @@
 .instrument-summary { margin: 0 0 16px; border: 1px solid #d8e3d2; border-radius: 9px; overflow: hidden; }
 .instrument-summary > summary { padding: 12px 16px; font-size: 14px; color: #2f502c; background: #f2f7ee; }
 .instrument-summary .test-table-scroll { margin: 0; max-height: 360px; }
-.instrument-summary table { min-width: 450px; font-size: 12px; }
+.instrument-summary table { min-width: 680px; font-size: 12px; }
 .instrument-summary :is(th, td) { padding: 7px 16px; }
+.instrument-summary td:last-child { width: 38%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .instrument-summary :is(th, td):nth-child(3) { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* Combined valve summary in the test run preview. */
@@ -319,7 +320,6 @@
 .valve-scroll thead th:nth-child(3) { width: 152px; }
 .valve-scroll thead th:is(:nth-child(4), :nth-child(5)) { width: 104px; }
 .valve-scroll thead th:is(:nth-child(6), :nth-child(7)) { width: 67px; }
-.valve-scroll thead th:nth-child(8) { width: 78px; }
 .valve-current { display: flex; align-items: center; gap: 4px; }
 .valve-current input { min-width: 0; flex: 1; }
 .valve-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); gap: 8px; }
@@ -337,8 +337,7 @@
   .valve-scroll thead { display: none; }
   .valve-scroll tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px; border-top: 1px solid #d8e3d2; }
   .valve-scroll tr th[scope="row"], .valve-scroll tr td { width: auto; padding: 5px; border: none; }
-  .valve-scroll th[scope="row"] { grid-area: 1 / 1; align-self: center; }
-  .valve-scroll td:nth-child(8) { grid-area: 1 / 2; text-align: right; }
+  .valve-scroll th[scope="row"] { grid-column: 1 / -1; align-self: center; }
   .valve-scroll td:last-child { grid-column: 1 / -1; }
   .valve-scroll td::before { content: attr(data-label); display: block; margin-bottom: 3px; font-size: 11px; color: #5d6e55; }
   .valve-scroll :is(input, select, textarea) { font-size: 16px; }

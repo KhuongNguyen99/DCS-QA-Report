@@ -776,16 +776,17 @@ test("instrument summary follows event edits and omits instrument plots and grap
   });
   run.devices.unshift(instrument("DP-3500#1", "mA", [4, 5.07]), instrument("PD-3500#3", "mA", [4]),
     instrument("TH-3510", "°C", [11.5]), instrument("TH-3520", "°C", []));
+  run.devices[0].comment = "No abnormalities detected.";
   const before = structuredClone(run);
   const h = await setup(t, { runs: [run] });
   const cells = () => Array.from(h.query('table[aria-label="Instrument Summary"]').rows,
     row => Array.from(row.cells, cell => cell.textContent));
   assert.deepEqual(cells(), [
-    ["Label", "Device", "Stable value", "Unit"],
-    ["DP-3500#1", "Differential pressure transducer", "5.07", "mA"],
-    ["PD-3500#3", "Pressure transducer", "4.00", "mA"],
-    ["TH-3510", "RTD", "11.5", "°C"],
-    ["TH-3520", "RTD", "—", "°C"],
+    ["Label", "Device", "Stable value", "Unit", "Notes"],
+    ["DP-3500#1", "Differential pressure transducer", "5.07", "mA", "No abnormalities detected."],
+    ["PD-3500#3", "Pressure transducer", "4.00", "mA", ""],
+    ["TH-3510", "RTD", "11.5", "°C", ""],
+    ["TH-3520", "RTD", "—", "°C", ""],
   ]);
   assert.equal(h.query(".test-chart, .test-time-axis, .test-graph-tools-editor"), null);
   await h.click(h.button("Remove event from DP-3500#1, source row 11"));
@@ -2351,8 +2352,9 @@ test("valve table edits survive draft recovery, save, reset and closed revision 
   const row = field(h, "Calibration note").closest("tr");
   for (const index of [3, 4]) assert.equal(row.cells[index].textContent, "mA");
   assert.equal(row, field(h, "Travel time note").closest("tr"));
-  assert.equal(row.cells.length, 9);
-  assert.equal(row.cells[7].textContent, "Passed");
+  assert.equal(row.cells.length, 8);
+  assert.equal(row.cells[7].dataset.label, "Notes");
+  assert.equal(row.querySelector('[data-label="Result"]'), null);
   assert.ok(row.classList.contains("valve-review"), "missing times flag the whole valve");
   await h.fill(field(h, "Closed Current (mA)"), "4.12");
   await h.fill(field(h, "Open Current (mA)"), "20.01");
