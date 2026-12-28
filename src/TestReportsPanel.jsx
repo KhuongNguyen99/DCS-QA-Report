@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { ContinuationImport, ContinuationHistory } from "./ContinuationImport.jsx";
 import Icon from "./Icons.jsx";
 import ValveTables from "./ValveTables.jsx";
+import { instrumentColumns, instrumentLabel, instrumentRows, isInstrumentDevice } from "./instrument-summary.js";
 import { applicableChannel, isValve } from "./valve-summary.js";
 import { valveTracks, feedbackTriggers, electricalTicks } from "./valve-timing.js";
 import { assertValveReports, VALVE_FIELDS } from "./valve-edits.js";
@@ -403,6 +404,36 @@ function DeviceGraphs({ run, device, entries, timeRange, deviceTimeRange, childr
   </>;
 }
 
+function InstrumentSummary({ run }) {
+  const rows = useMemo(() => instrumentRows(run), [run]);
+  if (!rows.length) return null;
+  return <details className="instrument-summary" open>
+    <summary>Instrument Summary</summary>
+    <div className="test-table-scroll">
+      <table aria-label="Instrument Summary">
+        <thead><tr>{instrumentColumns.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+        <tbody>{rows.map((row, i) => <tr key={i}>
+          {row.map((value, j) => <td key={instrumentColumns[j]}>{value}</td>)}
+        </tr>)}</tbody>
+      </table>
+    </div>
+  </details>;
+}
+
+function RecordedEvents({ series, onExclusionChange, editsDisabled }) {
+  const entries = series.points.map((point, index) => ({ point, index }));
+  const retained = entries.filter(({ index }) => !isEventExcluded(series, index));
+  const removed = entries.filter(({ index }) => isEventExcluded(series, index));
+  return <>
+    <details className="test-events"><summary>View recorded events ({retained.length})</summary>
+      <TestEventTable entries={retained} seriesName={series.name} onExclusionChange={onExclusionChange} disabled={editsDisabled} />
+    </details>
+    {removed.length > 0 && <details className="test-events test-removed-events"><summary>Removed events ({removed.length})</summary>
+      <TestEventTable entries={removed} seriesName={series.name} onExclusionChange={onExclusionChange} disabled={editsDisabled} restoring />
+    </details>}
+  </>;
+}
+
 export function TestSeriesChart({ series, clock, timeRange = null, deviceTimeRange = null, onExclusionChange, editsDisabled = false, showInitialState = false,
   run, deviceId, graphKey, settings = {}, graphChoices = [], graphEditorScope, onGraphSettingsChange, onGraphEditorDirty }) {
   const [picker, setPicker] = useState(null);
@@ -423,9 +454,6 @@ export function TestSeriesChart({ series, clock, timeRange = null, deviceTimeRan
   let chart;
   try { chart = buildAnnotatedTestChart(series, clock, { measurements, timeRange, deviceTimeRange, showInitialState, style: settings.style || "auto" }); }
   catch (e) { return <p className="field-error">{e.message}</p>; }
-  const entries = series.points.map((point, index) => ({ point, index }));
-  const retained = entries.filter(({ index }) => !isEventExcluded(series, index));
-  const removed = entries.filter(({ index }) => isEventExcluded(series, index));
   const graphClock = { ...clock, startMs: chart.domain.startMs, endMs: chart.domain.endMs };
   const calculationSummary = chart.annotations.map(calculationDescription).join("; ");
   return (
@@ -458,12 +486,7 @@ export function TestSeriesChart({ series, clock, timeRange = null, deviceTimeRan
         editorKey={JSON.stringify([run.id, deviceId, graphKey])} onDirtyChange={onGraphEditorDirty} onChange={onGraphSettingsChange}
         picking={canPick ? picker.field : null} onStartPick={(field, choose) => { setPicker({ field, choose }); setPickError(""); }}
         onCancelPick={cancelPicking} />}
-      <details className="test-events"><summary>View recorded events ({retained.length})</summary>
-        <TestEventTable entries={retained} seriesName={series.name} onExclusionChange={onExclusionChange} disabled={editsDisabled} />
-      </details>
-      {removed.length > 0 && <details className="test-events test-removed-events"><summary>Removed events ({removed.length})</summary>
-        <TestEventTable entries={removed} seriesName={series.name} onExclusionChange={onExclusionChange} disabled={editsDisabled} restoring />
-      </details>}
+      <RecordedEvents series={series} onExclusionChange={onExclusionChange} editsDisabled={editsDisabled} />
     </figure>
   );
 }
@@ -498,8 +521,10 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
   const shown = useMemo(() => devices.filter(device => `${getDeviceDisplayName(device, run.graphTools)} ${device.name} ${getDeviceTestStatus(device)}`.toLowerCase().includes(search.toLowerCase())), [devices, run.graphTools, search]);
   const device = shown.find(item => item.id === selected) || shown[0];
   const displayDeviceName = getDeviceDisplayName(device, run.graphTools);
-  const graphChoices = useMemo(() => runGraphEntries(run), [run]);
-  const availableGraphs = new Set(graphChoices.map(entry => JSON.stringify([entry.deviceId, entry.graphKey])));
+  const allEntries = useMemo(() => runGraphEntries(run), [run]);
+  const graphChoices = useMemo(() => allEntries.filter(entry =>
+    !instrumentLabel(entry.device, entry.channel, entry.series)), [allEntries]);
+  const availableGraphs = new Set(allEntries.map(entry => JSON.stringify([entry.deviceId, entry.graphKey])));
   const unmatchedTools = (run.graphTools?.graphs || []).filter(entry => !availableGraphs.has(JSON.stringify([entry.deviceId, entry.graphKey])));
   const rangeKey = id => JSON.stringify([timeRangeScope, runId, id, run.clock?.startMs, run.clock?.endMs]);
   const viewKey = rangeKey(device?.id);
@@ -524,6 +549,7 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
   const orderedGraphs = useMemo(() => orderDeviceGraphs(device, chosenOrder.order).map(entry => ({ ...entry,
     displayName: getGraphSettings(run.graphTools, device?.id, entry.key).name || entry.series.name })), [device, chosenOrder.order, run.graphTools]);
   const graphGroups = graphChannelGroups(device, orderedGraphs);
+  const visibleGraphs = orderedGraphs.filter(entry => !instrumentLabel(device, entry.channel, entry.series));
   function changeTimeRange(range) {
     const error = range ? saveDeviceTimeRange(timeRangeScope, runId, device.id, run.clock, range)
       : resetDeviceTimeRange(timeRangeScope, runId, device.id);
@@ -550,6 +576,7 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
       <div><span>Device results</span><strong>{counts.Passed || 0} passed · {counts.Failed || 0} failed · {counts["Not tested"] || 0} not tested</strong></div>
     </div>
     <p className="test-meaning">Your manual assessment takes precedence over the recorded result. Graphs show signal changes in their original units.</p>
+    <InstrumentSummary run={run} />
     <ValveTables run={run} entries={graphChoices} rangeFor={id => rangeFor(id).range}
       onChange={onValveChange} disabled={commentsDisabled || graphEditorDirty} onSave={onSaveRun} closed={closed} />
     {unmatchedTools.length > 0 && <details className="test-unmatched-graph-tools" open>
@@ -599,10 +626,10 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
                 deviceNames: [...previous.deviceNames.filter(item => item.deviceId !== device.id), ...(name === null ? [] : [{ deviceId: device.id, name }])] }))} />
             {!onGraphToolsChange && <p>{displayDeviceName}{displayDeviceName !== device.name ? ` · Source: ${device.name}` : ""}</p>}
           </details>
-          <DeviceTimeAxis key={sliderKey} clock={sliderClock} timeRange={chosenRange.range}
-            onChange={changeTimeRange} warning={chosenRange.error} />
-          <DeviceGraphs run={run} device={device} entries={orderedGraphs} timeRange={chosenRange.range} deviceTimeRange={automaticRange}>
-          {orderedGraphs.length > 1 && <DeviceGraphOrder key={orderViewKey} entries={orderedGraphs}
+          {!isInstrumentDevice(device) && <DeviceTimeAxis key={sliderKey} clock={sliderClock} timeRange={chosenRange.range}
+            onChange={changeTimeRange} warning={chosenRange.error} />}
+          <DeviceGraphs run={run} device={device} entries={visibleGraphs} timeRange={chosenRange.range} deviceTimeRange={automaticRange}>
+          {visibleGraphs.length > 1 && <DeviceGraphOrder key={orderViewKey} entries={visibleGraphs}
             onChange={changeGraphOrder} warning={chosenOrder.error} disabled={graphEditorDirty} />}
           {graphGroups.map(group => {
             const { channel } = group;
@@ -618,8 +645,12 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
               {showWiring && <p className="test-source-result">Wiring status: <strong>{channel.rawStatus || "Not recorded"}</strong></p>}
               {channel.comment && <p className="test-source-result">Tester comment: {channel.comment}</p>}
               {!group.entries.length && <p className="test-muted">No signal changes were recorded for this channel in the supplied logs.</p>}
-              {group.entries.map(({ key, series, seriesIndex }) =>
-                <TestSeriesChart key={key} series={series} clock={run.clock}
+              {group.entries.map(({ key, series, seriesIndex }) => {
+                const changeExclusion = onEventExclusionChange && ((pointIndex, excluded) =>
+                  onEventExclusionChange(device.id, channel.id, seriesIndex, pointIndex, excluded));
+                if (instrumentLabel(device, channel, series))
+                  return <RecordedEvents key={key} series={series} editsDisabled={commentsDisabled} onExclusionChange={changeExclusion} />;
+                return <TestSeriesChart key={key} series={series} clock={run.clock}
                   timeRange={chosenRange.range} deviceTimeRange={automaticRange}
                   run={run} deviceId={device.id} graphKey={key} settings={getGraphSettings(run.graphTools, device.id, key)}
                   graphChoices={graphChoices} graphEditorScope={graphEditorScope} onGraphEditorDirty={onGraphEditorDirty}
@@ -630,8 +661,8 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
                       : previous.graphs.map((item, index) => index === position ? next : item) };
                   }))}
                   editsDisabled={commentsDisabled} showInitialState={isDigitalOutputChannel(channel)}
-                  onExclusionChange={onEventExclusionChange && ((pointIndex, excluded) =>
-                    onEventExclusionChange(device.id, channel.id, seriesIndex, pointIndex, excluded))} />)}
+                  onExclusionChange={changeExclusion} />;
+              })}
               <Parameters parameters={channel.parameters} />
               {module?.parameters?.length > 0 && <Parameters parameters={module.parameters} title="Shared module parameters" />}
             </section>;

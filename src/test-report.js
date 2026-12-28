@@ -1,4 +1,5 @@
 import { valveTracks, feedbackTriggers, electricalTicks } from "./valve-timing.js";
+import { instrumentColumns, instrumentLabel, instrumentRows, isInstrumentDevice } from "./instrument-summary.js";
 import { valveRows, isValvePositioner, isNotApplicable, applicableChannel, CURRENT_BAND } from "./valve-summary.js";
 import { jsPDF } from "jspdf";
 import { revisionNumber } from "./domain.js";
@@ -23,6 +24,7 @@ const RESULT_LABELS = new Set(["Passed", "Failed", "Not tested", "Not applicable
 const MAX_SETUP_PHOTO_BYTES = 12 * 1024 * 1024;
 const SETUP_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_COMMENT_LENGTH = 4000;
+const printableUnit = value => printableText(value).replace(/^deg([CF])$/, "°$1");
 
 function validateReportComment(value, label) {
   if (value !== undefined && (typeof value !== "string" || Array.from(value).length > MAX_COMMENT_LENGTH || value.includes("\0")))
@@ -274,7 +276,8 @@ function reportWriter(doc, y) {
     const textX = (x, index) => x + (columns[index].align === "center" ? widths[index] / 2 : padding);
     const cellLines = (value, column) => {
       textStyle(doc, size);
-      return printableText(value).split("\n")
+      const text = columns[column].unit ? printableUnit(value) : printableText(value);
+      return text.split("\n")
         .flatMap((line) => doc.splitTextToSize(line || " ", widths[column] - padding * 2));
     };
     textStyle(doc, size, true);
@@ -530,7 +533,7 @@ function reportWriter(doc, y) {
   }
   function drawChart(doc, geometry, left, originY, compact, { timing = false, showTime = true } = {}) {
     const { plot, points, invalidPoints, xTicks, connections, curves = [], extension, leading } = geometry;
-    const unit = printableText(geometry.unit).replace(/^deg([CF])$/, "\u00b0$1");
+    const unit = printableUnit(geometry.unit);
     textStyle(doc, compact ? 7.5 : 8.5, true, COLOR.muted);
     const axisCenter = originY + plot.top + plot.height / 2;
     doc.text(unit, left + 8, axisCenter + doc.getTextWidth(unit) / 2, { angle: 90 });
@@ -730,6 +733,7 @@ function channelDetails(writer, channel, run, { deferCharts = false, multiple = 
   }
   if (channel.comment) writer.paragraph(`Tester comment: ${channel.comment}`);
   if (!deferCharts) for (const series of populated) {
+    if (instrumentLabel(null, channel, series)) continue;
     writer.chartGrid([channelChart(series, channel, run, deviceName)], run.clock);
     seriesAudit(writer, series);
   }
@@ -790,6 +794,17 @@ function runSummary(writer, run) {
     device.channels.length, resultLabel(getDeviceTestStatus(device)),
     ...(manualResults ? [hasManualTestStatus(device) ? "Manual assessment" : "Recorded"] : []),
   ]));
+}
+
+function instrumentSummary(writer, run) {
+  const rows = instrumentRows(run);
+  if (!rows.length) return;
+  writer.page("Instrument Summary");
+  writer.paragraph(run.name, { size: 9, color: COLOR.muted, gap: 10 });
+  const widths = [145, WIDTH - 375, 130, 100];
+  writer.table(instrumentColumns.map((label, i) => ({
+    label, width: widths[i], align: i >= 2 ? "center" : "left", unit: label === "Unit",
+  })), rows);
 }
 
 function valveSummary(writer, run, deviceGraphs) {
@@ -936,7 +951,7 @@ export async function createTestReportPdf({ state, runId = null, backend, previe
       // Filtering cannot shift legacy or repeated graph identities.
       const sourceDevice = sourceDevices.get(device);
       const charts = orderDeviceGraphs(sourceDevice, graphOrder)
-        .filter(({ channel }) => applicableChannel(channel))
+        .filter(({ channel, series }) => applicableChannel(channel) && !instrumentLabel(sourceDevice, channel, series))
         .map(({ key, series, channel }) => {
           const entry = graphSettings.get(sourceDevice).get(key);
           renderedGraphs.add(JSON.stringify([entry.deviceId, entry.graphKey]));
@@ -1039,9 +1054,11 @@ export async function createTestReportPdf({ state, runId = null, backend, previe
     onProgress(`Building ${run.name || "test run"}...`);
     configuredSettings(writer, run, runs.length > 1);
     runSummary(writer, run);
+    instrumentSummary(writer, run);
     const valves = valveSummary(writer, run, deviceGraphs);
     await runSetup(writer, doc, run, backend, onProgress);
     for (const device of run.devices) {
+      if (isInstrumentDevice(device)) continue;
       const deviceName = getDeviceDisplayName(device, run.graphTools);
       writer.page(deviceName);
       const charts = deviceGraphs.get(device);

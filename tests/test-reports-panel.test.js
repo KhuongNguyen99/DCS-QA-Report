@@ -765,6 +765,36 @@ test("SVG feedback graphs keep automatic 0.0 V steps when a -FB source is rename
   assert.deepEqual(run, before, "rendering steps leaves the saved measurements and timestamps unchanged");
 });
 
+test("instrument summary follows event edits and omits instrument plots and graph controls", async t => {
+  const run = savedRun(), channel = run.devices[0].channels[0];
+  const instrument = (name, unit, values) => ({
+    id: name, name, status: "Passed", channels: [{
+      ...channel, id: name, symbolicName: name, series: [{ name, kind: "analog", unit,
+        points: values.map((value, i) => ({ ...channel.series[0].points[0], value, rawValue: String(value), sourceRow: i + 10 })),
+      }],
+    }],
+  });
+  run.devices.unshift(instrument("DP-3500#1", "mA", [4, 5.07]), instrument("PD-3500#3", "mA", [4]),
+    instrument("TH-3510", "°C", [11.5]), instrument("TH-3520", "°C", []));
+  const before = structuredClone(run);
+  const h = await setup(t, { runs: [run] });
+  const cells = () => Array.from(h.query('table[aria-label="Instrument Summary"]').rows,
+    row => Array.from(row.cells, cell => cell.textContent));
+  assert.deepEqual(cells(), [
+    ["Label", "Device", "Stable value", "Unit"],
+    ["DP-3500#1", "Differential pressure transducer", "5.07", "mA"],
+    ["PD-3500#3", "Pressure transducer", "4.00", "mA"],
+    ["TH-3510", "RTD", "11.5", "°C"],
+    ["TH-3520", "RTD", "—", "°C"],
+  ]);
+  assert.equal(h.query(".test-chart, .test-time-axis, .test-graph-tools-editor"), null);
+  await h.click(h.button("Remove event from DP-3500#1, source row 11"));
+  assert.equal(cells()[1][2], "4.00");
+  await h.click(h.button("Restore event from DP-3500#1, source row 11"));
+  assert.equal(cells()[1][2], "5.07");
+  assert.deepEqual(run, before);
+});
+
 test("a device shows separate mixed-unit graphs with individual scales and one shared device comment", async t => {
   const run = savedRun();
   const [current, feedback] = run.devices[0].channels.map(channel => channel.series[0]);

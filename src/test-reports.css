@@ -273,6 +273,13 @@
   .test-duration-result dl { grid-template-columns: 1fr; }
 }
 
+.instrument-summary { margin: 0 0 16px; border: 1px solid #d8e3d2; border-radius: 9px; overflow: hidden; }
+.instrument-summary > summary { padding: 12px 16px; font-size: 14px; color: #2f502c; background: #f2f7ee; }
+.instrument-summary .test-table-scroll { margin: 0; max-height: 360px; }
+.instrument-summary table { min-width: 450px; font-size: 12px; }
+.instrument-summary :is(th, td) { padding: 7px 16px; }
+.instrument-summary :is(th, td):nth-child(3) { text-align: right; font-variant-numeric: tabular-nums; }
+
 /* Combined valve summary in the test run preview. */
 .valve-tables {
   margin: 0 0 20px;

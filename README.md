@@ -85,6 +85,8 @@ Each device shows a separate graph for every recorded signal in the browser and 
 
 The Test Result PDF uses the QC report cover layout. The device summary lists the test results. The valve summary combines travel times and positioner calibration. Each device starts on its own page, with centered graphs on a shared time axis. Captions identify the measured signal, station, slot and channel. The PDF omits import filenames, photo filenames, initial-value labels and the repeated list of plotted tags. Channel notes and failed wiring checks remain visible.
 
+The **Instrument Summary** lists pressure transducers (PD), differential pressure transducers (DP) and RTDs (TH) for the selected test run. Each row shows the label, device type, stable value and unit. Select the device in the app to review or restore recorded events.
+
 Each graph in the app and test PDF shows the time resolution of its recorded timestamps. Whole-second logs show **Time resolution: 1 s**. Signals with fractional-second timestamps show **Time resolution: <1 s**. Changing the displayed time range leaves the label unchanged.
 
 The app and test PDF show valve timing diagrams with the command, feedback and positioner traces stacked on one time axis. The diagram ignores extra spaces in imported valve tags and preserves the original tags in the recorded data. For dual solenoids such as V-3511 and V-3541, the traces run from top to bottom in this order — CLOSE, CLOSE feedback, OPEN, OPEN feedback and positioner current. The larger positioner trace shows the travel times.

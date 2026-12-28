@@ -464,7 +464,7 @@ test("PDF rejects malformed manual device results before loading export assets",
   } finally { globalThis.fetch = original; }
 });
 
-test("figure captions expand instrument tags and preserve channel locations", async () => {
+test("instrument summary replaces PD, DP and TH pages without changing valve captions or result lists", async () => {
   await withFonts(async () => {
     const state = closedState();
     const run = state.testRuns[0];
@@ -483,13 +483,28 @@ test("figure captions expand instrument tags and preserve channel locations", as
         series: [{ ...sample.series[0], name: tag, unit }],
       }],
     }));
+    const [dp, pd, th] = run.devices.map(device => device.channels[0].series[0]);
+    const point = (value, extra) => ({ timeMs: startMs, value, valid: true, ...extra });
+    dp.points = [point(4), point(5.07), point(2, { excluded: true })];
+    pd.points = [point(4), point(null, { valid: false })];
+    th.points = [point(11.5)];
+    run.devices.push({ id: "missing", name: "TH-3550", status: "Not tested", channels: [] });
+    const before = structuredClone(state);
     const result = await pdfContent(await createTestReportPdf({ state }));
-    const text = result.text.replace(/\s+/g, " ");
-    assert.match(text, /Figure 1\. Measured current of differential pressure transducer\. rio-a \| Slot 11 \| Channel 2/);
-    assert.match(text, /Figure 2\. Measured current of pressure transducer\. rio-a \| Slot 11 \| Channel 2/);
-    assert.match(text, /Figure 3\. Measured temperature for thermocouple tag TH-3510\. rio-a \| Slot 11 \| Channel 2/);
-    assert.match(text, /Figure 4\. Positioner current\. rio-a \| Slot 11 \| Channel 2/);
-    assert.equal(text.match(/Time resolution: 1 s/g).length, 4);
+    const pages = result.pages.filter(page => page.includes("Instrument Summary"));
+    assert.equal(pages.length, 1);
+    const summary = pages[0].replace(/\s+/g, " ");
+    assert.match(summary, /Label Device Stable value Unit/);
+    assert.match(summary, /DP-3500#1 Differential pressure transducer 5\.07 mA/);
+    assert.match(summary, /PD-3500#1 Pressure transducer 4\.00 mA/);
+    assert.match(summary, /TH-3510 RTD 11\.5 °C/);
+    assert.match(summary, /TH-3550 RTD [-—] [-—]/);
+    assert.doesNotMatch(summary, /Passed|Failed|Not tested|Result|Figure |V-3511-POS|last valid|last recorded/i);
+    assert.equal(result.text.match(/Figure \d+\./g).length, 1);
+    assert.match(result.text.replace(/\s+/g, " "), /Figure 1\. Positioner current\. rio-a \| Slot 11 \| Channel 2/);
+    assert.equal(result.text.match(/Time resolution: 1 s/g).length, 1);
+    assert.match(result.text, /Device name\nSlot\nChannels\nTest Result/);
+    assert.deepEqual(state, before);
   });
 });
 
@@ -1014,7 +1029,7 @@ test("PDF separates mixed-unit and same-unit signals within a device while print
     run.comment = "Overall run engineering note";
     run.devices = [{ id: "valve", name: "Valve device", status: "Not tested", comment: "Engineering note covering every valve graph", channels: [
       channel(1, [{ id: "position", name: "VLV-900-POS", kind: "analog", unit: "mA", points: [point(0, 0), point(100_000, 25)] },
-        { id: "pressure", name: "PD-900", kind: "analog", unit: "mA", points: [point(50_000, 0), point(150_000, 25)] },
+        { id: "pressure", name: "Auxiliary-POS", kind: "analog", unit: "mA", points: [point(50_000, 0), point(150_000, 25)] },
         { id: "empty", name: "Empty signal", kind: "analog", unit: "mA", points: [] }]),
       channel(2, [{ id: "state", name: "Valve output", kind: "digital", unit: "", points: [point(25_000, 1), point(125_000, 0)] }]),
       channel(3, [{ id: "temperature", name: "Temperature evidence", kind: "analog", unit: "°C", points: [
@@ -1034,7 +1049,7 @@ test("PDF separates mixed-unit and same-unit signals within a device while print
     assert.match(result.text, /BAD-TEMP/);
     assert.doesNotMatch(result.text, /synthetic-log|[.]csv|, row 47/);
     assert.match(result.text, /Original source timestamp/);
-    const titles = ["VLV-900-POS", "PD-900", "Valve output", "Temperature evidence"];
+    const titles = ["VLV-900-POS", "Auxiliary-POS", "Valve output", "Temperature evidence"];
     const plots = titles.map(title => readPlot(result, title));
     const graphPages = plots.map(plot => plot.page);
     assert.equal(new Set(graphPages).size, 1, "a typical device keeps its separate graphs on one page");
