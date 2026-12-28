@@ -137,11 +137,11 @@ In **Test reports**, choose the saved test run and expand **Valve calibration, t
 | V-3511 and V-3541 | dual solenoids | Separate opening and closing signals. No normal position is assigned. |
 | Other valves, including V-3511-Y and V-3541-Y | NC - Spring load | Normally closed. The feedback signal is high for opening. |
 
-Select **Save test run** to save all pending changes. Each edited field has a **Restore Auto** button. Clearing a note keeps it blank until you restore automatic text. Asterisks identify manual entries in the PDF. The checks still highlight exceptions when you change a note. The original logs and saved graph calculations remain intact.
+Select **Save test run** to save all pending changes. Each edited field has a **Restore Auto** button. Clearing a note keeps it blank until you restore automatic text. Asterisks identify manual entries in the PDF. Editing a note leaves the review checks, original logs and saved graph calculations intact.
 
 The importing inspector or an administrator can edit a draft with **Checked by** saved. To change a closed report, create a **New revision**. Replacing the source files with different readings resets manual valve entries for the replaced devices.
 
-By default, the valve summary uses the lowest recorded current for **Closed** and the highest for **Open** in each valve’s `-POS` chart, including normally open V-3501-Y. A manual time range limits the readings used. Only valid measurement dots count. Removed events, initial labels, held values and axis limits do not count. The table works without saved travel times. A highlighted row identifies missing or ambiguous data, a later return to the opposite state, or a reading more than 0.20 mA from the 4 mA closed or 20 mA open target. This review does not change the test result.
+By default, the valve summary uses the lowest recorded current for **Closed** and the highest for **Open** in each valve’s `-POS` chart, including normally open V-3501-Y. A manual time range limits the readings used. Only valid measurement dots count. Removed events, initial labels, held values and axis limits do not count. The table works without saved travel times. The app shows **Review** beside a valve for missing or ambiguous data, a later return to the opposite state, or a reading more than 0.20 mA from the 4 mA closed or 20 mA open target. This review does not change the test result.
 
 ### Import storage and limits
 

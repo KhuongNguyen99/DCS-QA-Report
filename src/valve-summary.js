@@ -105,7 +105,7 @@ export function valveRows(devices, chartsByDevice) {
       travelNote: timing.join(" "), calibrationNote: calibration.join(" "),
     };
     const values = { ...auto, ...edits, operation: selected.label };
-    // Notes may be replaced or cleared. Review highlighting stays tied to the checks.
+    // The app's Review label follows the checks even when notes are edited or cleared.
     function cell(key, unit = "") {
       const value = values[key].trim();
       if (!value) return unit || key === "positioner" ? missing : "";

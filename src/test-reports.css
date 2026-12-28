@@ -324,7 +324,6 @@
 .valve-scroll .valve-manual :is(input, select, textarea) { border-color: #568348; }
 .valve-original { display: flex; flex-wrap: wrap; gap: 3px 6px; margin-top: 4px; color: #65735f; font-size: 11px; }
 .valve-original button { font-weight: 600; padding: 0; color: #32592b; text-decoration: underline; background: none; }
-.valve-scroll .valve-review { background: #fff5d9; }
 .valve-review th small { display: block; color: #864e0a; font-size: 11px; }
 .valve-tables [role="alert"] { color: #a02923; }
 @container (max-width: 960px) {

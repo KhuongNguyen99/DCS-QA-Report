@@ -265,11 +265,11 @@ function reportWriter(doc, y) {
     }
     y += gap;
   }
-  function table(columns, rows, { compact = false, caption = "", reviewRows = false } = {}) {
+  function table(columns, rows, { compact = false, caption = "" } = {}) {
     if (!rows.length) return;
     const size = 8.2;
     const lineHeight = 11.3;
-    const padding = reviewRows || compact ? 3 : 6;
+    const padding = compact ? 3 : 6;
     const widths = columns.map((column) => column.width);
     const textX = (x, index) => x + (columns[index].align === "center" ? widths[index] / 2 : padding);
     const cellLines = (value, column) => {
@@ -301,7 +301,7 @@ function reportWriter(doc, y) {
       y += headerHeight;
     }
     tableHeader();
-    for (const [rowIndex, row] of rows.entries()) {
+    for (const row of rows) {
       const cells = row.map(cellLines);
       const totalLines = Math.max(1, ...cells.map((lines) => lines.length));
       const rowHeight = totalLines * lineHeight + padding * 2;
@@ -320,13 +320,8 @@ function reportWriter(doc, y) {
         }
         const count = Math.min(totalLines - offset, available);
         let x = PAGE.margin;
-        const flagged = reviewRows && reviewRows[rowIndex];
-        if (flagged) {
-          doc.setFillColor(255, 239, 198);
-          doc.rect(PAGE.margin, y, WIDTH, count * lineHeight + padding * 2, "F");
-        }
         cells.forEach((lines, index) => {
-          textStyle(doc, size, false, flagged && index === row.length - 1 ? [133, 61, 9] : resultColor(row[index]));
+          textStyle(doc, size, false, resultColor(row[index]));
           lines.slice(offset, offset + count).forEach((line, lineIndex) =>
             doc.text(line, textX(x, index), y + padding + size + lineIndex * lineHeight, { align: columns[index].align || "left" }));
           x += widths[index];
@@ -814,7 +809,7 @@ function valveSummary(writer, run, deviceGraphs) {
     "  |  NO = normally open. NC = normally closed." +
     (rows.some(row => row.manual) ? "  |  * Manual entry" : ""),
     { size: 8.5, gap: 4, color: COLOR.muted });
-  writer.paragraph("Automatic currents use the minimum and maximum -POS readings. Review highlighted rows. " +
+  writer.paragraph("Automatic currents use the minimum and maximum -POS readings. " +
     "Current targets are 4 mA closed and 20 mA open (±" + CURRENT_BAND.toFixed(2) + " mA).",
     { size: 8.5, gap: 10, color: COLOR.muted });
   const centered = (label, width) => ({ label, width, align: "center" });
@@ -824,7 +819,7 @@ function valveSummary(writer, run, deviceGraphs) {
     centered("Closing", 51), centered("Result", 56), { label: "Notes", width: WIDTH - 506 },
   ], rows.map(row => row.cells), {
     caption: "Positioner calibration and valve travel times",
-    reviewRows: rows.map(row => row.review),
+    compact: true,
   });
   return new Map(rows.map(row => [row.device, row]));
 }
