@@ -226,15 +226,21 @@ function pdfFilledRectangles(stream) {
 }
 
 function readPlot(result, title, { annotationHeight = 0 } = {}) {
-  const page = result.blocks.findIndex(blocks => blocks.some(block => block.text === title));
+  const page = result.blocks.findIndex(blocks => blocks.some(block => block.text === title)
+    && blocks.some(block => /^Figure \d+\./.test(block.text)));
   assert.ok(page >= 0, `Missing graph ${title}`);
   const heading = result.blocks[page].find(block => block.text === title);
   const lines = pdfLines(result.streams[page]);
   const hasColor = (line, rgb) => line.color.length === 3
     && line.color.every((value, index) => Math.abs(value - rgb[index] / 255) < 0.005);
+  const caption = result.blocks[page].slice(result.blocks[page].indexOf(heading) + 1)
+    .find(block => /^Figure \d+\./.test(block.text));
+  assert.ok(caption, 'The figure has a caption');
+  // Headings are centered. Isolate the grid by its column and the space
+  // between the title and caption, including space reserved for sibling arrows.
   const grid = lines.filter(line => hasColor(line, [213, 222, 229])
-    && line.from.y === line.to.y && Math.abs(line.from.x - heading.x - 49) < 0.01
-    && 612 - line.from.y > heading.y + annotationHeight && 612 - line.from.y < heading.y + annotationHeight + 105);
+    && line.from.y === line.to.y && Math.abs((line.from.x + line.to.x) / 2 - heading.x) < 112
+    && 612 - line.from.y > heading.y + annotationHeight && 612 - line.from.y < caption.y);
   assert.ok(grid.length >= 2, `Missing plot grid for ${title}`);
   const left = grid[0].from.x;
   const right = grid[0].to.x;
@@ -346,7 +352,7 @@ test("approved test PDF preserves evidence and run context while fitting each de
     assert.equal(photoPlacements(result.streams[0]).length, 1, "the QC cover logo is on the first page");
     for (const text of ["I/O test report", "Skid Example", "Revision 2", "Inspector Example", "2026-11-20 11:30:00 UTC",
       "Version entered by tester", "RTD-EXAMPLE", "VALVE-EXAMPLE", "Test Result: Failed (source: Error)",
-      "Test Result: Passed", "Celsius", "7FFFH", "synthetic-log.csv, row 3",
+      "Test Result: Passed", "Celsius", "7FFFH", "Previous reading", "New reading",
       "Supply voltage"])
       assert.ok(result.text.includes(text), `Missing report text: ${text}`);
     assert.doesNotMatch(result.text, /Sources and import\s+notes|SHA-256|Synthetic warning retained for review|Unrecognized synthetic event/);
@@ -437,7 +443,7 @@ test("draft and archived PDFs use neutral legacy titles, version labels and sour
       assert.doesNotMatch(result.text + progress.join(" "), /proneta|not tested/i);
       assert.match(result.pages[0], /I\/O test/);
       assert.match(result.text, /Other test suite/);
-      assert.match(result.text, /IO-log.csv, row 3/);
+      assert.doesNotMatch(result.text, /IO-log|[.]csv|, row 3/);
       assert.match(result.text, /Tester comment: Check complete\./);
       assert.deepEqual(state, before);
     }
@@ -480,7 +486,7 @@ test("figure captions expand instrument tags and preserve channel locations", as
     assert.match(text, /Figure 1\. Measured current of differential pressure transducer\. rio-a \| Slot 11 \| Channel 2/);
     assert.match(text, /Figure 2\. Measured current of pressure transducer\. rio-a \| Slot 11 \| Channel 2/);
     assert.match(text, /Figure 3\. Measured temperature for thermocouple tag TH-3510\. rio-a \| Slot 11 \| Channel 2/);
-    assert.match(text, /Figure 4\. Measured current of positioner\. rio-a \| Slot 11 \| Channel 2/);
+    assert.match(text, /Figure 4\. Positioner current\. rio-a \| Slot 11 \| Channel 2/);
   });
 });
 
@@ -732,7 +738,7 @@ test("setup pages use only the selected approved photo snapshot with uncropped i
     const result = await pdfContent(await pending);
     assert.deepEqual(accessed.map(photo => photo.path), ["inspector-1/wide.png", "inspector-1/portrait.png"]);
     assert.equal(accessed[0].caption, "Approved overview caption");
-    assert.doesNotMatch(result.text, /Mutated|Newer caption|unselected\.png/);
+    assert.doesNotMatch(result.text, /Mutated|Newer caption|[.]png|[.]csv|inspector-1/);
     const photoPages = result.pages.map((text, page) => ({ text, page, images: photoPlacements(result.streams[page]) }))
       .filter(page => page.page > 0 && page.images.length);
     assert.equal(photoPages.length, 2);
@@ -878,7 +884,7 @@ test("PDF connects analog values and digital steps, draws held tails, and breaks
     const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.01, `${actual} differs from ${expected}`);
     const same = (a, b) => { near(a.x, b.x); near(a.y, b.y); };
     // These single-signal devices keep their own fitted device time ranges.
-    const left = 100.2, right = 723.8, width = right - left;
+    const left = 84.2, right = 707.8, width = right - left;
     const analog = graphLines("Analog ramp");
     assert.equal(analog.length, 2);
     assert.deepEqual(analog[0].dash, []);
@@ -900,7 +906,7 @@ test("PDF connects analog values and digital steps, draws held tails, and breaks
     assert.notEqual(lastStep.from.y, lastStep.to.y, "digital state changes vertically");
     same(tail.from, lastStep.to); near(tail.from.y, tail.to.y); near(tail.to.x, right);
     near(initial.from.y, tail.to.y);
-    assert.match(result.pages.find(page => page.includes("Digital steps") && /Figure \d+\./.test(page)), /Initial state 0/);
+    assert.doesNotMatch(result.text, /Initial (state|value)/i);
 
     const gap = graphLines("Invalid gap");
     assert.equal(gap.length, 2, "there is no connection across the invalid event");
@@ -956,7 +962,7 @@ test("PDF feedback traces start at 0.0 V, keep measured steps, and do not reset 
     const firstVoltageY = firstJump.to.y;
     const secondVoltageY = steps[1].to.y;
     near(initial.from.y, firstVoltageY + (secondVoltageY - firstVoltageY) * (0 - 0.3) / (0.1 - 0.3));
-    assert.match(result.pages[feedback.page], /Initial value 0\.0 V/);
+    assert.doesNotMatch(result.pages[feedback.page], /Initial (state|value)/i);
     for (let index = 0; index < steps.length; index += 2) {
       const [hold, jump] = steps.slice(index, index + 2);
       assert.ok(hold.to.x > hold.from.x);
@@ -973,8 +979,7 @@ test("PDF feedback traces start at 0.0 V, keep measured steps, and do not reset 
     assert.ok(result.blocks[feedback.page].some(block => block.text === "V"), "the PDF keeps the original voltage unit");
     const position = readPlot(result, "V-3501-POS");
     const [initialChange, ...diagonals] = position.traces.filter(line => line.dash.length === 0);
-    assert.match(result.text, /Initial value 4 mA/);
-    assert.doesNotMatch(result.text, /Initial value 0 mA/);
+    assert.doesNotMatch(result.text, /Initial (state|value)/i);
     near(initialChange.from.x, initialChange.to.x);
     assert.notEqual(initialChange.from.y, initialChange.to.y);
     same(initialChange.to, diagonals[0].from);
@@ -1024,7 +1029,7 @@ test("PDF separates mixed-unit and same-unit signals within a device while print
     assert.equal(result.text.match(/Overall test run comment/g)?.length, 1);
     assert.equal(result.text.match(/Overall run engineering note/g)?.length, 1);
     assert.match(result.text, /BAD-TEMP/);
-    assert.match(result.text, /synthetic-log.csv, row 47/);
+    assert.doesNotMatch(result.text, /synthetic-log|[.]csv|, row 47/);
     assert.match(result.text, /Original source timestamp/);
     const titles = ["VLV-900-POS", "PD-900", "Valve output", "Temperature evidence"];
     const plots = titles.map(title => readPlot(result, title));
@@ -1110,7 +1115,7 @@ test("automatic PDF device axes align disjoint channels across rows and pages wi
     near(normalizedX(feedback, initial.to.x), 31_000 / 272_000);
     near(normalizedX(feedback, tail.from.x), 131_000 / 272_000);
     near(tail.to.x, feedback.right);
-    assert.match(result.pages[feedback.page], /Initial value 0\.0 V/);
+    assert.doesNotMatch(result.pages[feedback.page], /Initial (state|value)/i);
     const otherPlots = ["Other early", "Other late"].map(title => readPlot(result, title));
     for (const plot of otherPlots) assert.deepEqual(plot.timeTicks, ["19:17:00", "19:17:01", "19:17:02", "19:17:03"],
       "a second device uses its own shared range");
@@ -1136,7 +1141,7 @@ test("unassigned channels retain separate signal graphs and invalid-source detai
     assert.match(result.text, /Unassigned output/);
     assert.match(result.text, /Temperature/);
     assert.match(result.text, /7FFFH/);
-    assert.match(result.text, /synthetic-log.csv, row 3/);
+    assert.doesNotMatch(result.text, /synthetic-log|[.]csv|, row 3/);
     const graphPage = result.pages.findIndex(page => page.includes("Figure 1."));
     assert.match(result.pages[graphPage], /Unassigned channels/);
     assert.deepEqual(state, saved);
@@ -1267,7 +1272,7 @@ test("PDF graph ordering moves individual mixed-unit graphs across rows and page
     const audits = [...result.text.matchAll(/Invalid or unplottable values - ([^\n]+)/g)].map(match => match[1]);
     assert.deepEqual(audits, [entries[6].series.name, entries[1].series.name], "source audit details follow their graph order");
     const feedback = readPlot(result, entries[1].series.name);
-    assert.match(result.pages[feedback.page], /Initial value 0\.0 V/);
+    assert.doesNotMatch(result.pages[feedback.page], /Initial (state|value)/i);
     assert.equal(feedback.traces.filter(line => line.dash.length > 0).length, 2, "reordering preserves the feedback zero baseline and held tail");
     assert.deepEqual({ state, graphOrders }, before, "view ordering cannot mutate approved observations or caller preferences");
   });
@@ -1376,7 +1381,7 @@ test("manual device ranges apply to every separate channel graph and preserve hi
       assert.match(result.pages[page], /19:20:20/);
     }
     assert.match(result.text, /7FFFH/);
-    assert.match(result.text, /synthetic-log.csv, row 3/);
+    assert.doesNotMatch(result.text, /synthetic-log|[.]csv|, row 3/);
     const otherPage = result.pages.find(page => page.includes("\nOutput state\n"));
     assert.ok(otherPage);
     assert.match(otherPage, /19:21:56/);
@@ -1589,15 +1594,15 @@ test("PDF aliases retain source tags and line, step, and smooth styles use the s
     const full = await pdfContent(await createTestReportPdf({ state }));
     assert.match(full.text, /Feedback valve/);
     assert.match(full.text, /Source device: V-3501/);
-    assert.match(full.text.replace(/\s+/g, " "), /Source graph: V-3501_FB/);
-    assert.equal(full.text.match(/Initial value 0\.0 V/g)?.length, 3, "renaming and changing the display style do not change source feedback classification");
+    assert.match(full.text.replace(/\s+/g, " "), /Tag: V-3501_FB/);
+    assert.doesNotMatch(full.text, /Initial (state|value)|Style: /i, "presentation details are omitted from renamed graph captions");
     const range = { startMs: startMs + 15_000, endMs: startMs + 65_000 };
     const result = await pdfContent(await createTestReportPdf({ state, timeRanges: { [run.id]: { [device.id]: range } } }));
     const plots = names.map(name => readPlot(result, name));
     const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.001, `${actual} differs from ${expected}`);
     for (const [index, plot] of plots.entries()) {
       const geometry = buildTestChart(entries[index].series, run.clock, {
-        width: plot.width + 49 + 24, height: 91, padding: { left: 49, right: 24, top: 8, bottom: 31 },
+        width: plot.width + 49 + 24, height: 142, padding: { left: 49, right: 24, top: 8, bottom: 31 },
         tickCount: 3, timeRange: range, deviceTimeRange: deviceChartTimeRange(device, run.clock), style: styles[index],
       });
       const expectedPoint = point => ({ x: plot.left - geometry.plot.left + point.x, y: plot.top + geometry.plot.top - point.y });
@@ -1785,7 +1790,7 @@ test("PDF interval arrows and dashed guides match shared annotation vectors, ext
     const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.001, `${actual} differs from ${expected}`);
     for (const timeRange of [null, crop]) {
       const geometry = buildAnnotatedTestChart(entry.series, run.clock, {
-        width: (705.6 - 18) / 2, height: 91, padding: { left: 49, right: 24, top: 8, bottom: 31 },
+        width: (705.6 - 18) / 2, height: 142, padding: { left: 49, right: 24, top: 8, bottom: 31 },
         tickCount: 4, style: "step", measurements: resolved, annotationFontSize: 7.5, annotationLineHeight: 10.5,
         deviceTimeRange, timeRange,
       });
@@ -1867,7 +1872,7 @@ test("PDF graph tool names, styles, and duration definitions are frozen before a
     assert.match(result.text, /Timing valve/);
     assert.match(result.text, /Valve timing/);
     assert.match(result.text, /Pump delay\n30 s/);
-    assert.match(result.text, /Source graph: ACT-01_FB/);
+    assert.match(result.text, /Tag: ACT-01_FB/);
     assert.doesNotMatch(result.text, /Mutated/);
     const blueCurves = result.streams.flatMap(pdfCurves).filter(curve => curve.color.length === 3
       && Math.abs(curve.color[0] - 24 / 255) < 0.005 && Math.abs(curve.color[1] - 108 / 255) < 0.005);
@@ -1930,7 +1935,7 @@ test("PDF keeps twenty long calculation labels and results in repeated graph pan
     for (const index of figurePages) {
       const lines = pdfLines(result.streams[index]);
       const horizontal = lines.filter(line => line.color.length === 3 && Math.abs(line.color[0] - 213 / 255) < 0.005
-        && line.from.y === line.to.y && Math.abs(line.from.x - (43.2 + 57)) < 0.01 && line.to.x > 700);
+        && line.from.y === line.to.y && Math.abs(line.from.x - (43.2 + 41)) < 0.01 && line.to.x > 700);
       assert.ok(horizontal.length >= 2, "each repeated panel includes its graph and axes");
       const plotHeight = Math.max(...horizontal.map(line => line.from.y)) - Math.min(...horizontal.map(line => line.from.y));
       assert.ok(Math.abs(plotHeight - 136) < 0.01, `Graph plot was compressed to ${plotHeight}`);
@@ -1984,6 +1989,7 @@ function valveFixture(tags) {
     function channel(suffix, unit, events) {
       const name = tag + suffix;
       return { ...template, id: name, symbolicName: name, role: unit === "V" ? "Feedback" : "Positioner",
+        slot: unit === "V" ? 2 : 5, sourceChannel: suffix.includes("OPEN") ? 2 : 1,
         series: [{ name, id: name + "-trace", unit, kind: "analog", points: events.map(([s, value], i) => ({
           timeMs: startMs + s * 1000, time: "Source " + s, value, valid: true, rawValue: value + " " + unit,
           previousValue: i ? events[i - 1][1] : (unit === "V" ? 0 : normallyOpen ? 20 : 4),
@@ -2006,6 +2012,110 @@ function valveFixture(tags) {
   }
   return state;
 }
+
+function reportValveState() {
+  const state = valveFixture(["V-3541", "V-3511", "V-3511-Y"]);
+  const run = state.testRuns[0];
+  run.name = "Valve operation";
+  run.sources[1].name = "RIO-A-log-Skid-2-continue.csv";
+  run.stations[0].name = "RIO-A-log-Skid-2-continue";
+  for (const device of run.devices) {
+    const dual = device.name !== "V-3511-Y";
+    const command = (suffix, seconds) => {
+      const name = device.name + suffix;
+      return { id: name, symbolicName: name, slot: 1, sourceChannel: suffix === "-OPEN" ? 2 : 1, role: "Command",
+        stationId: "station-1", series: [{ id: name + "-trace", name, unit: "", kind: "digital",
+          points: [1, 0].map((value, i) => ({ timeMs: startMs + (seconds + 5 * i) * 1000, value,
+            previousValue: 1 - value, valid: true, sourceId: "source-log", sourceRow: 6 + i })) }] };
+    };
+    device.channels.unshift(...(dual ? [command("-OPEN", 1), command("-CLOSE", 12)] : [command("", 1)]));
+    device.status = "Not tested";
+    device.manualStatus = "Passed";
+    device.comment = "The feedback voltage reached 0.30 V. The valve opened in 2 s and closed in 3 s.";
+    for (const channel of device.channels) {
+      channel.status = "Not tested";
+      channel.rawStatus = "";
+    }
+  }
+  return state;
+}
+
+test("dual solenoids pair CLOSE then OPEN with feedback and center a larger POS graph without a repeated signal list", async () => {
+  await withFonts(async () => {
+    const state = reportValveState(), run = state.testRuns[0];
+    const graphOrders = { [run.id]: Object.fromEntries(run.devices.map(device =>
+      [device.id, deviceGraphEntries(device).map(item => item.key).reverse()])) };
+    const before = structuredClone({ state, graphOrders });
+    const pdf = await pdfContent(await createTestReportPdf({ state, graphOrders }));
+    assert.doesNotMatch(pdf.text, /-log-Skid|[.]csv|Initial (?:value|state)|Style:/i);
+    assert.match(pdf.text, /Device name\nSlot\nChannels\nTest Result/);
+    assert.match(pdf.text, /Positioner calibration and valve travel times/);
+    for (const tag of ["V-3541", "V-3511"]) {
+      const titles = ["-CLOSE", "-CLOSE_FB", "-OPEN", "-OPEN_FB", "-POS"].map(suffix => tag + suffix);
+      const plots = titles.map(title => readPlot(pdf, title));
+      const [close, closeFb, open, openFb, pos] = plots;
+      const page = pdf.pages[pos.page];
+      assert.deepEqual(page.split("\n").filter(text => titles.includes(text)), titles);
+      assert.ok(plots.every(plot => plot.page === pos.page));
+      assert.equal(close.top, closeFb.top);
+      assert.equal(open.top, openFb.top);
+      assert.ok(close.bottom > open.top && open.bottom > pos.top);
+      assert.ok(pos.width > 2 * close.width && pos.height > close.height);
+      for (const [left, right] of [[close, closeFb], [open, openFb], [pos, pos]])
+        assert.ok(Math.abs((left.left + right.right) / 2 - 396) < 0.01);
+      assert.match(page, /Opening time\n2 s\nClosing time\n3 s/);
+      assert.match(page, /mA\n0\n5\n10\n15\n20\n25\n/);
+      assert.match(page, /V\n0\n0\.1\n0\.2\n0\.3\n/);
+      assert.match(page, /Open Time: 2 s/);
+      assert.match(page, /Close Time: 3 s/);
+      assert.match(page, /RIO-A \| Slot 5 \| Channel 1/);
+      assert.match(page, /Device comment\nThe feedback voltage/);
+      assert.doesNotMatch(page, /Calculations -|Not tested/);
+      assert.ok(!pdf.text.includes(tag + " (continued)"));
+    }
+    const single = readPlot(pdf, "V-3511-Y_FB");
+    const pos = readPlot(pdf, "V-3511-Y-POS");
+    assert.equal(single.top, pos.top, "an annotated graph does not displace its plot below its neighbor");
+    assert.ok(pos.left < single.left, "other valves keep the saved order");
+    assert.deepEqual({ state, graphOrders }, before);
+  });
+});
+
+test("test PDF omits export filenames, derived station names, photo filenames and external row references", async () => {
+  const state = closedState(), run = state.testRuns[0];
+  const stem = "RIO-A-log-Skid-2-continue";
+  run.name = stem;
+  run.stations[0].name = stem;
+  run.sources[1].name = stem + ".csv";
+  run.comment = "Readings checked against RIO-A-log-Skid-2-continue.csv.";
+  run.setupPhotos = [setupPhoto("front", { name: "DSC (04).png", caption: "DSC (04).png shows the test bench." })];
+  const extra = structuredClone(run.devices[0].channels[0]);
+  extra.stationId = "station-second";
+  extra.symbolicName = "Spare";
+  run.unassignedChannels.push(extra);
+  run.stations.push({ id: extra.stationId, name: "bench-export", modules: [] });
+  run.sources.push({ id: "other-source", name: "bench-export.mpr", stationId: extra.stationId });
+  await withSetupImages(async ({ backend }) => {
+    for (const preview of [false, true]) {
+      if (preview) {
+        state.project.status = "draft";
+        run.name = "Skid 2 test results";
+      }
+      const before = structuredClone(state);
+      const pdf = await pdfContent(await createTestReportPdf({ state, backend, preview }));
+      assert.ok(pdf.text.includes(preview ? "Skid 2 test results" : "I/O test 1"));
+      assert.doesNotMatch(pdf.text, /-log-Skid|bench-export|DSC|[.](?:csv|mpr|png)|, row \d|Initial (?:value|state)/i);
+      assert.match(pdf.text, /RIO-A slot 3/);
+      assert.match(pdf.text, /Station 2/);
+      assert.match(pdf.text, /Readings checked against test log\./);
+      assert.match(pdf.text, /Photo 1 of 1/);
+      assert.match(pdf.text, /shows the test bench/);
+      assert.match(pdf.text, /Recorded time\nPrevious reading\nNew reading/);
+      assert.match(pdf.text, /7FFFH/);
+      assert.deepEqual(state, before);
+    }
+  });
+});
 
 test("valve PDF shows 13 travel and calibration rows, correct feedback directions, and one reset warning", async () => {
   await withFonts(async () => {

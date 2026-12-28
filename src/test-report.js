@@ -3,14 +3,14 @@ import { jsPDF } from "jspdf";
 import { revisionNumber } from "./domain.js";
 import { assertValveReports } from "./valve-edits.js";
 import { reportDate, drawCover, drawReportFooter, fitImageInBox, loadReportLogo, printableText, reportSignatories } from "./report.js";
-import { buildTestChart, formatSourceTime, isTestTimeRange, isDigitalOutputChannel, isEventExcluded } from "./test-chart.js";
+import { buildTestChart, formatSourceTime, formatTestValue, isTestTimeRange, isDigitalOutputChannel, isEventExcluded } from "./test-chart.js";
 import { isGraphOrder, orderDeviceGraphs } from "./test-graph-order.js";
 import { assertGraphTools, getDeviceDisplayName, runGraphEntries, resolveGraphMeasurement } from "./test-graph-tools.js";
 import { buildAnnotatedTestChart, deviceCalculationTimeRange, formatGraphMeasurementResult } from "./test-graph-annotations.js";
 import { testCommentBlocks } from "./test-comment-format.js";
 import { summarizeTestSettings } from "./test-settings-summary.js";
 import { assertManualTestStatuses, getDeviceTestStatus, hasManualTestStatus } from "./test-device-results.js";
-import { importLabel, runLabel, softwareLabel } from "./test-report-labels.js";
+import { importLabel, pdfRunLabels, softwareLabel } from "./test-report-labels.js";
 
 const PAGE = { width: 792, height: 612, margin: 43.2, bottom: 548 };
 const WIDTH = PAGE.width - PAGE.margin * 2;
@@ -139,18 +139,13 @@ function resultColor(value) {
 }
 
 function stationName(run, id) {
-  return importLabel(run.stations?.find((station) => station.id === id)?.name || id || "Unknown station");
+  return run.stations?.find((station) => station.id === id)?.name || "Unknown station";
 }
 
 function channelLabel(channel) {
   const value = channel.sourceChannel ?? channel.channel;
   if (value === undefined || value === null || value === "") return "Channel unspecified";
   return /^channel\b/i.test(String(value)) ? String(value) : `Channel ${value}`;
-}
-
-function sourceLabel(run, point) {
-  const source = run.sources?.find((item) => item.id === point.sourceId);
-  return `${importLabel(source?.name || point.sourceId || "Unknown source")}${point.sourceRow ? `, row ${point.sourceRow}` : ""}`;
 }
 
 function dateLabel(date) {
@@ -182,6 +177,60 @@ async function reportFont(file) {
   return btoa(binary);
 }
 
+// Keep the full plotted range, with evenly spaced, readable electrical units.
+// A boundary between graduations still gets a grid line but no extra label.
+function electricalTicks({ unit, domain: { min, max }, plot, yTicks }) {
+  let step;
+  if (/^mA$/i.test(unit) && min === 0 && max === 25) step = 5;
+  else if (/^m?V$/i.test(unit) && min <= 0 && max > 0) {
+    const target = (max - min) / 5;
+    const scale = 10 ** Math.floor(Math.log10(target));
+    step = [1, 2, 5, 10].map(n => n * scale).find(n => n >= target);
+  }
+  if (!step) return yTicks;
+  const ticks = [];
+  for (let i = Math.ceil(min / step); i <= Math.floor(max / step); i++) {
+    const value = i * step;
+    const y = plot.top + (max - value) / (max - min) * plot.height;
+    ticks.push({ y, label: formatTestValue(value) });
+  }
+  for (const edge of [plot.top, plot.top + plot.height])
+    if (!ticks.some(tick => Math.abs(tick.y - edge) < 0.5)) ticks.push({ y: edge });
+  return ticks;
+}
+
+// Read the original tags, so aliases and browser ordering cannot separate
+// a dual solenoid from its feedback. Keep any additional signals in order.
+function chartRows(charts) {
+  const rows = [];
+  const signals = new Map();
+  const tag = value => String(value || "").trim().toUpperCase().replaceAll("_", "-");
+  for (const chart of charts) {
+    const prefix = tag(chart.deviceName) + "-";
+    for (const name of [chart.series.name, chart.symbolicName]) {
+      const signal = tag(name);
+      if (!signal.startsWith(prefix)) continue;
+      const suffix = signal.slice(prefix.length);
+      if (!/^(?:(?:OPEN|CLOSE)(?:-FB)?|POS)$/.test(suffix)) continue;
+      if (!signals.has(suffix)) signals.set(suffix, chart);
+      break;
+    }
+  }
+  if (["CLOSE", "OPEN"].every(side => signals.has(side) || signals.has(side + "-FB"))) {
+    for (const side of ["CLOSE", "OPEN"]) {
+      const pair = [signals.get(side), signals.get(side + "-FB")].filter(Boolean);
+      rows.push({ charts: pair, columns: 2, layout: "pair" });
+    }
+    if (signals.has("POS")) rows.push({ charts: [signals.get("POS")], columns: 1, layout: "positioner" });
+  }
+  const used = new Set(rows.flatMap(row => row.charts));
+  const other = charts.filter(chart => !used.has(chart));
+  const columns = other.length === 3 || other.length >= 5 ? 3 : other.length >= 2 ? 2 : 1;
+  for (let start = 0; start < other.length; start += columns)
+    rows.push({ charts: other.slice(start, start + columns), columns, layout: "standard" });
+  return rows;
+}
+
 /** A paginated writer: table rows and long notes may continue onto new pages. */
 function reportWriter(doc, y) {
   let sectionTitle = "Test run details";
@@ -208,13 +257,13 @@ function reportWriter(doc, y) {
     if (y + height > PAGE.bottom) page(sectionTitle, true);
   }
   function paragraph(value, { size = 9, bold = false, color = COLOR.ink, gap = 7, lineHeight = size * 1.45,
-    left = PAGE.margin, width = WIDTH } = {}) {
+    left = PAGE.margin, width = WIDTH, align = "left" } = {}) {
     textStyle(doc, size, bold, color);
     const lines = paragraphLines(doc, value, width);
     for (const line of lines) {
       ensure(lineHeight);
       textStyle(doc, size, bold, color);
-      doc.text(line, left, y + size);
+      doc.text(line, align === "center" ? left + width / 2 : left, y + size, { align });
       y += lineHeight;
     }
     y += gap;
@@ -222,6 +271,30 @@ function reportWriter(doc, y) {
   function heading(value, size = 12, color = COLOR.ink) {
     ensure(size * 1.5 + 28);
     paragraph(value, { size, bold: true, color, gap: 7 });
+  }
+  function valveHeader(title, resultText, color, valve) {
+    textStyle(doc, 20, true);
+    if (doc.getTextWidth(printableText(title)) > WIDTH - 210) return false;
+    // Use the same reviewed durations as the valve summary, including <1 s.
+    const timings = [["Opening time", valve.opening], ["Closing time", valve.closing]];
+    textStyle(doc, 13, true);
+    if (timings.some(([, value]) => doc.getTextWidth(value) > 80)) return false;
+    textStyle(doc, 9, true, color);
+    doc.text(resultText, PAGE.margin, 71);
+    doc.setDrawColor(...COLOR.line);
+    doc.setLineWidth(0.6);
+    const right = PAGE.width - PAGE.margin;
+    timings.forEach(([label, value], index) => {
+      const x = right - (2 - index) * 94;
+      doc.line(x, 40, x, 70);
+      textStyle(doc, 8, false, COLOR.muted);
+      doc.text(label, x + 47, 48, { align: "center" });
+      textStyle(doc, 13, true);
+      doc.text(value, x + 47, 66, { align: "center" });
+    });
+    doc.line(PAGE.margin, 80, right, 80);
+    y = 89;
+    return true;
   }
   function diagnostics(labels) {
     const size = 9, lineHeight = 13, left = PAGE.margin + 14, gap = 7;
@@ -324,96 +397,106 @@ function reportWriter(doc, y) {
     }
     y += 12;
   }
-  function prepareChart({ series, name, style, description, location, showInitialState, measurements = [] }, clock, timeRange, deviceTimeRange, width, title, figure) {
-    const compact = width < WIDTH;
+  function prepareChart(chart, clock, timeRange, deviceTimeRange, width, title, figure, layout) {
+    const { series, name, style, description, location, showInitialState, measurements } = chart;
+    const paired = layout === "pair", positioner = layout === "positioner";
+    const compact = width < WIDTH || positioner;
     const annotationFontSize = compact ? 7.5 : 8.5;
+    const padding = compact ? { left: 49, right: 24, top: 8, bottom: 31 }
+      : { left: 57, right: 25, top: 20, bottom: 45 };
+    const sameDate = Math.floor(clock.startMs / 86400000) === Math.floor(clock.endMs / 86400000);
+    if ((paired || positioner) && sameDate) padding.bottom = 22;
     textStyle(doc, annotationFontSize, true);
     const geometry = buildAnnotatedTestChart(series, clock, {
-      width, height: compact ? 91 : 201,
-      padding: compact ? { left: 49, right: 24, top: 8, bottom: 31 } : { left: 57, right: 25, top: 20, bottom: 45 },
-      tickCount: width < 250 ? 3 : compact ? 4 : 5,
+      width, height: paired ? 72 : positioner ? 112 : compact ? 142 : 201, padding,
+      tickCount: width < 250 ? 3 : compact && !positioner ? 4 : 5,
       timeRange, deviceTimeRange, showInitialState, style, measurements,
       annotationFontSize, annotationLineHeight: compact ? 10.5 : 12,
       measureAnnotationText: value => doc.getTextWidth(printableText(value)),
     });
-    const initial = geometry.initialLabel ? ` | ${geometry.initialLabel}` : "";
-    const source = name !== (series.name || "Recorded signal") ? ` | Source graph: ${series.name || "Recorded signal"}` : "";
-    const displayStyle = style !== "auto" ? ` | Style: ${style}` : "";
-    const legend = `Figure ${figure}. ${description}.${compact ? "\n" : " "}${location}${source}${displayStyle}${initial}`;
-    const titleStyle = { size: 10, bold: true, gap: 3, lineHeight: 14.5 };
-    const legendStyle = { size: 8, color: COLOR.muted, gap: 10, lineHeight: 11 };
+    const source = series.name && name !== series.name ? " | Tag: " + series.name : "";
+    const separator = width < 250 ? "\n" : " ";
+    const legend = "Figure " + figure + ". " + description + "." + separator + location + source;
+    const tight = paired || positioner;
+    const titleStyle = { size: 10, bold: true, gap: tight ? 1 : 3, lineHeight: tight ? 12 : 14.5 };
+    const legendStyle = { size: 8, color: COLOR.muted, gap: tight ? 7 : 10, lineHeight: 11 };
     const heightFor = (value, style) => {
       textStyle(doc, style.size, style.bold);
       return paragraphLines(doc, value, width).length * style.lineHeight + style.gap;
     };
-    const height = (title ? heightFor(title, titleStyle) : 0) + geometry.height + heightFor(legend, legendStyle);
-    return { height, draw(left) {
-      if (title) paragraph(title, { ...titleStyle, left, width });
-      drawChart(doc, geometry, left, y, compact);
-      y += geometry.height;
-      paragraph(legend, { ...legendStyle, left, width });
+    const above = (title ? heightFor(title, titleStyle) : 0) + geometry.plot.top;
+    const below = geometry.height - geometry.plot.top + heightFor(legend, legendStyle);
+    return { above, below, draw(left, plotTop) {
+      if (title) paragraph(title, { ...titleStyle, left, width, align: "center" });
+      // Center the plot itself, allowing for the extra space on the unit side.
+      const origin = plotTop - geometry.plot.top;
+      drawChart(doc, geometry, left - (padding.left - padding.right) / 2, origin, compact);
+      y = origin + geometry.height;
+      paragraph(legend, { ...legendStyle, left, width, align: "center" });
     } };
   }
   function chartGrid(charts, clock, timeRange, deviceTimeRange) {
-    const columns = charts.length === 3 || charts.length >= 5 ? 3 : charts.length >= 2 ? 2 : 1;
     const gap = 18;
-    const width = (WIDTH - gap * (columns - 1)) / columns;
-    // Every repeated panel retains the original plot dimensions. Only the
-    // annotation subset changes, so many calculations cannot squeeze the plot
-    // or push its axis and legend into the footer.
     textStyle(doc, 20, true);
-    const pageTitleLines = doc.splitTextToSize(printableText(`${sectionTitle} (continued)`), WIDTH).length;
-    const pageCapacity = PAGE.bottom - (55 + pageTitleLines * 24 + 4);
-    const panelsFor = chart => {
-      const figure = ++figureNumber;
-      const measurements = chart.measurements || [];
-      const panels = [];
-      const prepare = subset => {
-        const title = panels.length ? `${chart.name} (continued)`
+    const pageTitleLines = doc.splitTextToSize(printableText(sectionTitle + " (continued)"), WIDTH).length;
+    const capacity = PAGE.bottom - (55 + pageTitleLines * 24 + 4);
+    const rows = chartRows(charts);
+    for (const row of rows) {
+      const width = (WIDTH - gap * (row.columns - 1)) / row.columns;
+      const prepare = (chart, subset, figure, continued = false) => {
+        const title = continued ? chart.name + " (continued)"
           : charts.length > 1 || chart.name !== sectionTitle ? chart.name : "";
-        return prepareChart({ ...chart, measurements: subset }, clock, timeRange, deviceTimeRange, width, title, figure);
+        return prepareChart({ ...chart, measurements: subset }, clock, timeRange, deviceTimeRange, width, title, figure, row.layout);
       };
-      if (!measurements.length) return [prepare([])];
-      let subset = [];
-      for (const measurement of measurements) {
-        const candidate = [...subset, measurement];
-        if (subset.length && prepare(candidate).height > pageCapacity) {
-          panels.push(prepare(subset));
-          subset = [measurement];
-        } else subset = candidate;
-      }
-      panels.push(prepare(subset));
-      return panels;
-    };
-    for (let start = 0; start < charts.length; start += columns) {
-      const chartPanels = charts.slice(start, start + columns).map(panelsFor);
-      for (let panelIndex = 0; panelIndex < Math.max(...chartPanels.map(panels => panels.length)); panelIndex += 1) {
-        const row = chartPanels.map(panels => panels[panelIndex]);
-        ensure(Math.max(...row.filter(Boolean).map(chart => chart.height)));
+      // Share a plot baseline even when only one chart has duration arrows.
+      // Reserve the tallest caption before splitting long annotation sets.
+      const firstFigure = figureNumber + 1;
+      figureNumber += row.charts.length;
+      const first = row.charts.map((chart, i) => prepare(chart, [], firstFigure + i));
+      const below = Math.max(...first.map(item => item.below));
+      const panels = row.charts.map((chart, index) => {
+        if (!chart.measurements?.length) return [first[index]];
+        const figure = firstFigure + index;
+        const parts = [];
+        let subset = [];
+        for (const item of chart.measurements) {
+          const candidate = [...subset, item];
+          if (subset.length && prepare(chart, candidate, figure, parts.length > 0).above + below > capacity) {
+            parts.push(prepare(chart, subset, figure, parts.length > 0));
+            subset = [item];
+          } else subset = candidate;
+        }
+        parts.push(prepare(chart, subset, figure, parts.length > 0));
+        return parts;
+      });
+      for (let part = 0; part < Math.max(...panels.map(items => items.length)); part++) {
+        const active = panels.map(items => items[part]).filter(Boolean);
+        const above = Math.max(...active.map(item => item.above));
+        const height = above + Math.max(...active.map(item => item.below));
+        ensure(height);
         const top = y;
-        let rowBottom = y;
-        row.forEach((chart, column) => {
-          if (!chart) return;
+        const left = (PAGE.width - (width * active.length + gap * (active.length - 1))) / 2;
+        active.forEach((panel, index) => {
           y = top;
-          chart.draw(PAGE.margin + column * (width + gap));
-          rowBottom = Math.max(rowBottom, y);
+          panel.draw(left + index * (width + gap), top + above);
         });
-        y = rowBottom;
+        y = top + height;
       }
     }
+    return rows.flatMap(row => row.charts);
   }
   function drawChart(doc, geometry, left, originY, compact) {
-    const { plot, points, invalidPoints, xTicks, yTicks, connections, curves = [], extension, leading } = geometry;
+    const { plot, points, invalidPoints, xTicks, connections, curves = [], extension, leading } = geometry;
     const unit = printableText(geometry.unit).replace(/^deg([CF])$/, "\u00b0$1");
     textStyle(doc, compact ? 7.5 : 8.5, true, COLOR.muted);
     const axisCenter = originY + plot.top + plot.height / 2;
     doc.text(unit, left + 8, axisCenter + doc.getTextWidth(unit) / 2, { angle: 90 });
     doc.setLineWidth(0.35);
     textStyle(doc, compact ? 7 : 7.5, false, COLOR.muted);
-    for (const tick of yTicks) {
+    for (const tick of electricalTicks(geometry)) {
       doc.setDrawColor(...COLOR.line);
       doc.line(left + plot.left, originY + tick.y, left + plot.left + plot.width, originY + tick.y);
-      doc.text(printableText(tick.label), left + plot.left - 7, originY + tick.y + 2.5, { align: "right" });
+      if (tick.label) doc.text(printableText(tick.label), left + plot.left - 7, originY + tick.y + 2.5, { align: "right" });
     }
     doc.setDrawColor(...COLOR.line);
     for (const tick of xTicks) {
@@ -480,7 +563,7 @@ function reportWriter(doc, y) {
   }
   function setupPhoto(run, photo, data, properties, index, total) {
     page(`${run.name || "Test run"} - Setup`);
-    paragraph(`Photo ${index + 1} of ${total} | ${photo.name}`, { size: 9, color: COLOR.muted });
+    paragraph(`Photo ${index + 1} of ${total}`, { size: 9, color: COLOR.muted });
     const caption = photo.caption.trim();
     textStyle(doc, 9);
     const captionHeight = caption ? printableText(caption).split("\n")
@@ -493,7 +576,7 @@ function reportWriter(doc, y) {
     y += boxHeight + 12;
     if (caption) paragraph(caption, { size: 9 });
   }
-  return { page, paragraph, heading, table, chartGrid, setupPhoto, diagnostics };
+  return { page, paragraph, heading, table, chartGrid, setupPhoto, diagnostics, valveHeader };
 }
 
 async function runSetup(writer, doc, run, backend, onProgress) {
@@ -546,6 +629,12 @@ function figureDescription(series, channel, deviceName) {
   else if (["a", "ma", "\u00b5a", "ua"].includes(unit)) measurement = "Measured current";
   else if (["v", "mv"].includes(unit)) measurement = "Measured voltage";
   else if (["\u00b0c", "\u00b0f", "degc", "degf", "k"].includes(unit)) measurement = "Measured temperature";
+  if (/^V-\d/i.test(deviceName)) {
+    const tag = String(series.name || channel.symbolicName || "").toUpperCase().replaceAll("_", "-");
+    if (tag.endsWith("-POS") && measurement === "Measured current") return "Positioner current";
+    if (tag.endsWith("-FB") && measurement === "Measured voltage") return "Feedback voltage";
+    if (series.kind === "digital" && isDigitalOutputChannel(channel)) return "Valve command";
+  }
   const instruments = { DP: "differential pressure transducer", PD: "pressure transducer", POS: "positioner" };
   for (const name of [channel.symbolicName, series.name, deviceName]) {
     const tag = String(name ?? "").trim().toUpperCase();
@@ -559,12 +648,12 @@ function figureDescription(series, channel, deviceName) {
 }
 
 function channelChart(series, channel, run, deviceName, { name = series.name || "Recorded signal", style = "auto", measurements = [] } = {}) {
-  return { series, name, style, measurements, description: figureDescription(series, channel, deviceName),
+  return { series, name, style, measurements, deviceName, symbolicName: channel.symbolicName, description: figureDescription(series, channel, deviceName),
     location: `${stationName(run, channel.stationId)} | Slot ${channel.slot ?? "unspecified"} | ${channelLabel(channel)}`,
     showInitialState: isDigitalOutputChannel(channel) };
 }
 
-function channelDetails(writer, channel, run, { heading = true, deferCharts = false, deviceName, manualAssessment = false } = {}) {
+function channelDetails(writer, channel, run, { deferCharts = false, multiple = false, deviceName, manualAssessment = false } = {}) {
   const location = `${stationName(run, channel.stationId)} | Slot ${channel.slot ?? "unspecified"} | ${channelLabel(channel)}`;
   const details = channel.role ? `${location} | ${channel.role}` : location;
   const name = channel.symbolicName || channelLabel(channel);
@@ -579,38 +668,41 @@ function channelDetails(writer, channel, run, { heading = true, deferCharts = fa
   const color = wiring ? resultColor(result) : COLOR.ink;
   const populated = (channel.series || []).filter(series => series.points?.length);
   if (deferCharts) {
-    const label = heading && name !== deviceName ? name : "";
-    const location = !populated.length ? details : heading && !label ? channelLabel(channel) : "";
-    const detail = [label, location, wiring].filter(Boolean).join(" | ");
+    // The graph titles identify the signals. Only call out a specific channel
+    // here if it has a problem, a tester note, or no graph of its own.
+    const exception = result === "Failed" || !populated.length;
+    if (multiple && !exception && !channel.comment) return;
+    const address = !populated.length ? details : multiple ? location : "";
+    const detail = [address, !multiple || exception ? wiring : ""].filter(Boolean).join(" | ");
     if (detail) writer.paragraph(detail, { size: 8.5, gap: 4, lineHeight: 11, color });
   } else {
-    if (heading) writer.heading(name);
+    writer.heading(name);
     if (!populated.length) writer.paragraph(details, { color: COLOR.muted });
     if (wiring) writer.paragraph(wiring, { bold: true, color });
   }
   if (channel.comment) writer.paragraph(`Tester comment: ${channel.comment}`);
   if (!deferCharts) for (const series of populated) {
     writer.chartGrid([channelChart(series, channel, run, deviceName)], run.clock);
-    seriesAudit(writer, series, run);
+    seriesAudit(writer, series);
   }
 }
 
-function seriesAudit(writer, series, run, name = series.name || "Recorded values") {
+function seriesAudit(writer, series, name = series.name || "Recorded values") {
   const invalid = series.points.filter((point, index) => !isEventExcluded(series, index) && (point.valid === false || !Number.isFinite(point.value) || !Number.isFinite(point.timeMs)
     || (series.kind === "digital" && point.value !== 0 && point.value !== 1)
     || (point.previousRawValue !== undefined && point.previousRawValue !== "" && point.previousValue === null)));
   if (invalid.length) {
     writer.heading(`Invalid or unplottable values - ${name}`, 10);
     if (name !== (series.name || "Recorded values"))
-      writer.paragraph(`Source graph: ${series.name || "Recorded values"}`, { size: 8, color: COLOR.muted });
+      writer.paragraph(`Tag: ${series.name || "Recorded values"}`, { size: 8, color: COLOR.muted });
     writer.table([
-      { label: "Source time", width: 142 },
-      { label: "Before / after (original tokens)", width: 220 },
-      { label: "Source", width: WIDTH - 362 },
-    ], invalid.map((point) => [
-      point.time || formatSourceTime(point.timeMs, true),
-      `${point.previousRawValue ?? "Not recorded"} -> ${point.rawValue ?? "Not recorded"}`,
-      sourceLabel(run, point),
+      { label: "Recorded time", width: 200 },
+      { label: "Previous reading", width: (WIDTH - 200) / 2 },
+      { label: "New reading", width: (WIDTH - 200) / 2 },
+    ], invalid.map(point => [
+      point.time || (Number.isFinite(point.timeMs) ? formatSourceTime(point.timeMs, true) : "Not recorded"),
+      point.previousRawValue ?? "Not recorded",
+      point.rawValue ?? "Not recorded",
     ]), { compact: true });
   }
 }
@@ -654,7 +746,7 @@ function runSummary(writer, run) {
 
 function valveSummary(writer, run, deviceGraphs) {
   const rows = valveRows(run.devices, deviceGraphs);
-  if (!rows.length) return;
+  if (!rows.length) return new Map();
   writer.page("Valve summary");
   writer.paragraph(run.name + "  |  " + rows.length + (rows.length === 1 ? " valve" : " valves") +
     "  |  NO = normally open. NC = normally closed." +
@@ -672,6 +764,7 @@ function valveSummary(writer, run, deviceGraphs) {
     caption: "Positioner calibration and valve travel times",
     reviewRows: rows.map(row => row.review),
   });
+  return new Map(rows.map(row => [row.device, row]));
 }
 
 function runAppendices(writer, run) {
@@ -737,7 +830,6 @@ export async function createTestReportPdf({ state, runId = null, backend, previe
       || typeof run.software?.version !== "string" || !run.software.version.trim())
       throw new Error("The saved test run is missing its software name or version.");
     // The preview and export share a private copy, including archived runs.
-    run.name = runLabel(run.name);
     run.software = { name: softwareLabel(run.software.name), version: importLabel(run.software.version) };
     if (!Array.isArray(run.devices) || run.devices.some((device) => !device.name || !Array.isArray(device.channels)))
       throw new Error("The saved test run has incomplete device data.");
@@ -766,6 +858,21 @@ export async function createTestReportPdf({ state, runId = null, backend, previe
     validateReportComment(run.comment, "overall test run comment");
     for (const device of run.devices) validateReportComment(device.comment, "device comment");
     validateSetupPhotos(run, project);
+    const labels = pdfRunLabels(run, snapshot.testRuns.indexOf(run) + 1);
+    run.name = labels.name;
+    run.stations = (run.stations || []).map((station, index) => ({
+      ...station, name: labels.station(station.name, index),
+    }));
+    run.comment = labels.text(run.comment);
+    for (const device of run.devices) {
+      device.comment = labels.text(device.comment);
+      for (const channel of device.channels) channel.comment = labels.text(channel.comment);
+      if (device.valveReport) for (const key of ["calibrationNote", "travelNote"])
+        if (Object.hasOwn(device.valveReport, key)) device.valveReport[key] = labels.text(device.valveReport[key]);
+    }
+    for (const channel of run.unassignedChannels) channel.comment = labels.text(channel.comment);
+    for (const photo of run.setupPhotos || []) photo.caption = labels.text(photo.caption);
+
     const ranges = Object.hasOwn(snapshot.timeRanges, run.id) ? snapshot.timeRanges[run.id] : {};
     if (!isRunDeviceMap(ranges)) throw new Error("Manual graph time ranges must be grouped by test run and device.");
     const orders = Object.hasOwn(snapshot.graphOrders, run.id) ? snapshot.graphOrders[run.id] : {};
@@ -884,29 +991,32 @@ export async function createTestReportPdf({ state, runId = null, backend, previe
     onProgress(`Building ${run.name || "test run"}...`);
     configuredSettings(writer, run, runs.length > 1);
     runSummary(writer, run);
-    valveSummary(writer, run, deviceGraphs);
+    const valves = valveSummary(writer, run, deviceGraphs);
     await runSetup(writer, doc, run, backend, onProgress);
     for (const device of run.devices) {
       const deviceName = getDeviceDisplayName(device, run.graphTools);
       writer.page(deviceName);
+      const charts = deviceGraphs.get(device);
+      const valve = valves.get(device);
+      const manualAssessment = hasManualTestStatus(device);
+      const result = resultLabel(getDeviceTestStatus(device));
+      const resultText = `Device Test Result: ${result}${manualAssessment ? " (manual assessment)" : ""}`;
+      const compactTimes = valve && valve.opening !== "-" && valve.closing !== "-"
+        && charts.flatMap(chart => chart.measurements).length === 2
+        && writer.valveHeader(deviceName, resultText, resultColor(result), valve);
       if (deviceName !== device.name)
         writer.paragraph(`Source device: ${device.name}`, { size: 9, color: COLOR.muted });
-      const manualAssessment = hasManualTestStatus(device);
-      if (device.channels.length > 1 || manualAssessment) {
-        const result = resultLabel(getDeviceTestStatus(device));
-        writer.paragraph(`Device Test Result: ${result}${manualAssessment ? " (manual assessment)" : ""}`,
-          { bold: true, color: resultColor(result) });
-      }
+      if (!compactTimes && (device.channels.length > 1 || manualAssessment))
+        writer.paragraph(resultText, { bold: true, color: resultColor(result) });
       for (const channel of device.channels) channelDetails(writer, channel, run, {
-        heading: device.channels.length > 1 || channel.symbolicName !== device.name,
+        multiple: device.channels.length > 1,
         deferCharts: true, deviceName: device.name, manualAssessment,
       });
-      const charts = deviceGraphs.get(device);
       const { timeRange, deviceTimeRange } = deviceRanges.get(device);
-      writer.chartGrid(charts, run.clock, timeRange, deviceTimeRange);
-      graphMeasurements(writer, charts);
+      const displayed = writer.chartGrid(charts, run.clock, timeRange, deviceTimeRange);
+      if (!compactTimes) graphMeasurements(writer, displayed);
       reportComment(writer, "Device comment", device.comment);
-      for (const { series, name } of charts) seriesAudit(writer, series, run, name);
+      for (const { series, name } of displayed) seriesAudit(writer, series, name);
     }
     if (preservedMeasurements.get(run).length) {
       writer.page(`${run.name || "Test run"} - Preserved duration calculations`);
