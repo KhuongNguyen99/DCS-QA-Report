@@ -797,7 +797,7 @@ function runSummary(writer, run) {
 }
 
 function instrumentSummary(writer, run) {
-  const rows = instrumentRows(run);
+  const rows = instrumentRows(run).map(({ cells, note }) => [...cells, note.trim()]);
   if (!rows.length) return;
   writer.page("Instrument Summary");
   writer.paragraph(run.name, { size: 9, color: COLOR.muted, gap: 10 });
@@ -927,6 +927,11 @@ export async function createTestReportPdf({ state, runId = null, backend, previe
       ...station, name: labels.station(station.name, index),
     }));
     run.comment = labels.text(run.comment);
+    if (run.instrumentNotes) run.instrumentNotes = Object.fromEntries(
+      Object.entries(run.instrumentNotes).map(([key, note]) => {
+        validateReportComment(note, "instrument note");
+        return [key, labels.text(note)];
+      }));
     for (const device of run.devices) {
       device.comment = labels.text(device.comment);
       for (const channel of device.channels) channel.comment = labels.text(channel.comment);

@@ -486,6 +486,7 @@ test("instrument summary replaces PD, DP and TH pages without changing valve cap
     const [dp, pd, th] = run.devices.map(device => device.channels[0].series[0]);
     const point = (value, extra) => ({ timeMs: startMs, value, valid: true, ...extra });
     run.devices[0].comment = "No abnormalities detected.";
+    run.instrumentNotes = { [JSON.stringify(["TH-3510", "TH-3510", "°C"])]: "Reading confirmed." };
     dp.points = [point(4), point(5.07), point(2, { excluded: true })];
     pd.points = [point(4), point(null, { valid: false })];
     th.points = [point(11.5)];
@@ -495,10 +496,11 @@ test("instrument summary replaces PD, DP and TH pages without changing valve cap
     const pages = result.pages.filter(page => page.includes("Instrument Summary"));
     assert.equal(pages.length, 1);
     const summary = pages[0].replace(/\s+/g, " ");
-    assert.match(summary, /Label Device Stable value Unit Notes/);
-    assert.match(summary, /DP-3500#1 Differential pressure transducer 5\.07 mA No abnormalities detected\./);
+    assert.match(summary, /Label Device Read value Unit Notes/);
+    assert.match(summary, /DP-3500#1 Differential pressure transducer 5\.07 mA/);
+    assert.doesNotMatch(summary, /No abnormalities detected/);
     assert.match(summary, /PD-3500#1 Pressure transducer 4\.00 mA/);
-    assert.match(summary, /TH-3510 RTD 11\.5 °C/);
+    assert.match(summary, /TH-3510 RTD 11\.5 °C Reading confirmed\./);
     assert.match(summary, /TH-3550 RTD [-—] [-—]/);
     assert.doesNotMatch(summary, /Passed|Failed|Not tested|Result|Figure |V-3511-POS|last valid|last recorded/i);
     assert.equal(result.text.match(/Figure \d+\./g).length, 1);

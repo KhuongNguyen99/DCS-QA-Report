@@ -780,10 +780,10 @@ test("instrument summary follows event edits and omits instrument plots and grap
   const before = structuredClone(run);
   const h = await setup(t, { runs: [run] });
   const cells = () => Array.from(h.query('table[aria-label="Instrument Summary"]').rows,
-    row => Array.from(row.cells, cell => cell.textContent));
+    row => Array.from(row.cells, cell => cell.querySelector("textarea")?.value ?? cell.textContent));
   assert.deepEqual(cells(), [
-    ["Label", "Device", "Stable value", "Unit", "Notes"],
-    ["DP-3500#1", "Differential pressure transducer", "5.07", "mA", "No abnormalities detected."],
+    ["Label", "Device", "Read value", "Unit", "Notes"],
+    ["DP-3500#1", "Differential pressure transducer", "5.07", "mA", ""],
     ["PD-3500#3", "Pressure transducer", "4.00", "mA", ""],
     ["TH-3510", "RTD", "11.5", "°C", ""],
     ["TH-3520", "RTD", "—", "°C", ""],
@@ -793,6 +793,24 @@ test("instrument summary follows event edits and omits instrument plots and grap
   assert.equal(cells()[1][2], "4.00");
   await h.click(h.button("Restore event from DP-3500#1, source row 11"));
   assert.equal(cells()[1][2], "5.07");
+  const field = 'textarea[aria-label="Note for DP-3500#1 (mA)"]';
+  await h.fill(h.query(field), "Check reading ");
+  assert.equal(cells()[1][4], "Check reading ");
+  const recovered = await setup(t, { runs: [run] }, { stored: h.stored() });
+  assert.equal(recovered.query(field).value, "Check reading ");
+  await h.fill(h.query(field), "Reading confirmed.");
+  await h.click(h.button("Save test run"));
+  const payload = structuredClone(h.window.calls[0].payload);
+  assert.equal(payload.devices[0].comment, "No abnormalities detected.");
+  const saved = { ...payload, createdBy: "inspector-1", runVersion: 8 };
+  const reloaded = await setup(t, { runs: [saved] });
+  assert.equal(reloaded.query(field).value, "Reading confirmed.");
+  await reloaded.fill(reloaded.query(field), "");
+  await reloaded.click(reloaded.button("Save test run"));
+  assert.deepEqual(Object.values(reloaded.window.calls[0].payload.instrumentNotes), [""]);
+  const closed = await setup(t, { runs: [saved], readOnly: true, project: { ...project, status: "closed" } });
+  assert.equal(closed.query(field), null);
+  assert.match(closed.query(".instrument-summary").textContent, /Reading confirmed/);
   assert.deepEqual(run, before);
 });
 

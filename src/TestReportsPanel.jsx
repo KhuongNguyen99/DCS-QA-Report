@@ -404,16 +404,20 @@ function DeviceGraphs({ run, device, entries, timeRange, deviceTimeRange, childr
   </>;
 }
 
-function InstrumentSummary({ run }) {
+function InstrumentSummary({ run, onChange, disabled }) {
   const rows = useMemo(() => instrumentRows(run), [run]);
   if (!rows.length) return null;
   return <details className="instrument-summary" open>
     <summary>Instrument Summary</summary>
+    {onChange && <p className="test-muted">Select Save test run to save instrument notes.</p>}
     <div className="test-table-scroll">
       <table aria-label="Instrument Summary">
         <thead><tr>{instrumentColumns.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
-        <tbody>{rows.map((row, i) => <tr key={i}>
-          {row.map((value, j) => <td key={instrumentColumns[j]}>{value}</td>)}
+        <tbody>{rows.map(({ key, cells, note }) => <tr key={key}>
+          {cells.map((value, j) => <td key={instrumentColumns[j]}>{value}</td>)}
+          <td>{onChange ? <textarea rows={2} placeholder="Add a note" aria-label={"Note for " + cells[0] + " (" + cells[3] + ")"}
+            disabled={disabled} value={note} maxLength={8000}
+            onChange={event => onChange(key, Array.from(event.target.value).slice(0, 4000).join(""))} /> : note}</td>
         </tr>)}</tbody>
       </table>
     </div>
@@ -511,7 +515,7 @@ function Parameters({ parameters = [], title = "Set parameters" }) {
 export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDisabled = false, editingComments = true,
   timeRangeScope = null, selectionScope = null, rangeOverrides = {}, onTimeRangeChange, onEventExclusionChange,
   graphOrderScope = null, orderOverrides = {}, onGraphOrderChange,
-  onGraphToolsChange, onManualStatusChange, onValveChange, onSaveRun, closed, graphEditorDirty = false, onGraphEditorDirty, graphEditorScope }) {
+  onGraphToolsChange, onManualStatusChange, onValveChange, onInstrumentNoteChange, onSaveRun, closed, graphEditorDirty = false, onGraphEditorDirty, graphEditorScope }) {
   const resultId = useId();
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(() => readTestSelection(selectionScope, runId));
@@ -576,7 +580,7 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
       <div><span>Device results</span><strong>{counts.Passed || 0} passed · {counts.Failed || 0} failed · {counts["Not tested"] || 0} not tested</strong></div>
     </div>
     <p className="test-meaning">Your manual assessment takes precedence over the recorded result. Graphs show signal changes in their original units.</p>
-    <InstrumentSummary run={run} />
+    <InstrumentSummary run={run} onChange={onInstrumentNoteChange} disabled={commentsDisabled || graphEditorDirty} />
     <ValveTables run={run} entries={graphChoices} rangeFor={id => rangeFor(id).range}
       onChange={onValveChange} disabled={commentsDisabled || graphEditorDirty} onSave={onSaveRun} closed={closed} />
     {unmatchedTools.length > 0 && <details className="test-unmatched-graph-tools" open>
@@ -717,6 +721,8 @@ function previewEventMerge(run, draft) {
   const canonical = value => JSON.stringify(value, (_, item) =>
     item && typeof item === "object" && !Array.isArray(item)
       ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
+  for (const [key, note] of Object.entries(draft.instrumentNotes || {}))
+    compare("Instrument note " + key, note, run.instrumentNotes?.[key] ?? "");
   for (const [id, report] of Object.entries(draft.valveReports || {}))
     compare(id + " valve table", canonical(report), canonical(run.devices.find(d => d.id === id)?.valveReport || {}));
   const data = applyTestEventEdits(run, draft.eventEdits);
@@ -811,6 +817,7 @@ function ScopedTestReportsPanel({
       timeZone: cached.timeZone?.trim() ? cached.timeZone : UNKNOWN_TIME_ZONE,
       graphTools: cached.graphTools ?? run?.graphTools,
       manualStatuses: cached.manualStatuses ?? manualStatusesFrom(run),
+      instrumentNotes: cached.instrumentNotes ?? run?.instrumentNotes ?? {},
       valveReports: cached.valveReports ?? valveReportsFrom(run),
       eventEdits: cached.eventEdits || [], eventReplayError,
       reselectSources: cached.requiresFiles ? cached.sources : null,
@@ -878,6 +885,7 @@ function ScopedTestReportsPanel({
       comment: run?.comment || "",
       graphTools: run?.graphTools === undefined ? undefined : structuredClone(run.graphTools),
       manualStatuses: manualStatusesFrom(run),
+      instrumentNotes: run?.instrumentNotes ?? {},
       valveReports: valveReportsFrom(run),
       deviceComments: Object.fromEntries((run?.devices || []).map(device => [device.id, device.comment || ""])),
       deviceNames: Object.fromEntries((run?.devices || []).map(device => [device.id, device.name])),
@@ -927,6 +935,13 @@ function ScopedTestReportsPanel({
     const next = previous || draftFrom(selectedRun);
     updateDraft({ ...next, manualStatuses: { ...next.manualStatuses, [deviceId]: status } });
     setConfirmDelete(null); setError("");
+  }
+  function changeInstrumentNote(key, value) {
+    if (readOnly || checkerRequired || project.status !== "draft" || stale || blocked || setupDirty || graphEditorDirty || busyRef.current
+      || (!draft && (!selectedRun || !canEdit(selectedRun)))) return;
+    const next = draftRef.current || draftFrom(selectedRun);
+    updateDraft({ ...next, instrumentNotes: { ...next.instrumentNotes, [key]: value } });
+    setConfirmDelete(null);
   }
   function changeValveField(id, key, value) {
     if (readOnly || checkerRequired || project.status !== "draft" || stale || blocked || setupDirty || graphEditorDirty || busyRef.current
@@ -1009,6 +1024,7 @@ function ScopedTestReportsPanel({
       }
       const data = applyTestEventEdits(parsed, draft.eventEdits || []);
       if (run === parseRef.current) updateDraft(previous => previous && ({ ...previous, data, reselectSources: null, eventReplayError: "",
+        instrumentNotes: sourceHashes(previous.sources) === sourceHashes(parsed.sources) ? previous.instrumentNotes : {},
         valveReports: sourceHashes(previous.sources) === sourceHashes(parsed.sources) ? previous.valveReports : {},
         valveReportsReset: previous.valveReportsReset || (sourceHashes(previous.sources) !== sourceHashes(parsed.sources)
           && Object.values(previous.valveReports).some(row => Object.keys(row).length > 0)),
@@ -1070,6 +1086,7 @@ function ScopedTestReportsPanel({
   }
   const preview = draft ? (draft.data ? { ...draft.data, name: draft.name, software: draft.software,
     comment: draft.comment,
+    ...(Object.keys(draft.instrumentNotes).length ? { instrumentNotes: draft.instrumentNotes } : {}),
     ...(draft.graphTools === undefined ? {} : { graphTools: draft.graphTools }),
     devices: draft.data.devices.map(device => {
       const next = { ...device,
@@ -1172,6 +1189,8 @@ function ScopedTestReportsPanel({
       {Object.entries(draft.deviceComments).map(([id, comment]) => <TestComment key={id}
         title={`Device comment for ${draft.deviceNames[id] || id}`} value={comment} disabled={blocked}
         onChange={canComment ? value => changeComment(id, value) : undefined} />)}
+      {Object.entries(draft.instrumentNotes).map(([key, note]) =>
+        <p key={key}>Instrument note {key} · {note || "Cleared"}</p>)}
       {Object.keys(draft.valveReports).length > 0 && <section className="test-recovered-results">
         <h4>Pending valve calibration and notes</h4>
         {Object.entries(draft.valveReports).map(([id, row]) => <p key={id}>{draft.deviceNames[id] || id} · {
@@ -1212,6 +1231,7 @@ function ScopedTestReportsPanel({
     {preview && <section className="card test-preview"><header><h2>{runLabel(preview.name)}</h2><span>{draft ? "Unsaved preview" : `Revision ${revisionNumber(project)}`}</span></header>
       <TestRunDetail key={preview.id || draft?.id} run={preview} onCommentChange={canComment ? changeComment : undefined}
         closed={project.status === "closed"}
+        onInstrumentNoteChange={canComment && !checkerRequired && project.status === "draft" ? changeInstrumentNote : undefined}
         onValveChange={canComment && !checkerRequired && project.status === "draft" ? changeValveField : undefined}
         onSaveRun={draft && canComment && !checkerRequired && project.status === "draft" ? save : undefined}
         onManualStatusChange={canComment && !checkerRequired && project.status === "draft" ? changeManualStatus : undefined}

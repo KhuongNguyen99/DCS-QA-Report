@@ -276,6 +276,8 @@
 .instrument-summary { margin: 0 0 16px; border: 1px solid #d8e3d2; border-radius: 9px; overflow: hidden; }
 .instrument-summary > summary { padding: 12px 16px; font-size: 14px; color: #2f502c; background: #f2f7ee; }
 .instrument-summary .test-table-scroll { margin: 0; max-height: 360px; }
+.instrument-summary .test-muted { margin: 8px 16px; }
+.instrument-summary textarea { display: block; width: 100%; resize: vertical; padding: 6px 8px; }
 .instrument-summary table { min-width: 680px; font-size: 12px; }
 .instrument-summary :is(th, td) { padding: 7px 16px; }
 .instrument-summary td:last-child { width: 38%; white-space: pre-wrap; overflow-wrap: anywhere; }

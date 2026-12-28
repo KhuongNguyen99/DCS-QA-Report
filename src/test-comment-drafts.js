@@ -26,6 +26,8 @@ function valid(record) {
     && text(record.timeZone, 120) && text(record.comment, 4000) && typeof record.requiresFiles === "boolean"
     && (record.eventEdits === undefined || validTestEventEdits(record.eventEdits))
     && (record.graphTools === undefined || validGraphTools(record.graphTools))
+    && (record.instrumentNotes === undefined || (object(record.instrumentNotes)
+      && Object.entries(record.instrumentNotes).every(([key, note]) => text(key, 1024) && text(note, 4000))))
     && (record.valveReports === undefined || validValveDraft(record.valveReports))
     && (record.valveReportsReset === undefined || typeof record.valveReportsReset === "boolean")
     && (record.manualStatuses === undefined || validManualStatuses(record.manualStatuses))
@@ -70,6 +72,7 @@ export function writeTestCommentDraft(scope, draft) {
       sources: draft.sources, requiresFiles: draft.requiresFiles,
       eventEdits: draft.eventEdits === undefined ? [] : draft.eventEdits,
       ...(draft.graphTools === undefined ? {} : { graphTools: draft.graphTools }),
+      instrumentNotes: draft.instrumentNotes,
       ...(draft.valveReports === undefined ? {} : { valveReports: draft.valveReports }),
       ...(draft.valveReportsReset === undefined ? {} : { valveReportsReset: draft.valveReportsReset }),
       ...(draft.manualStatuses === undefined ? {} : { manualStatuses: draft.manualStatuses }),

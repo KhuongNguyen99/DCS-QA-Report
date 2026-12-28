@@ -2,7 +2,7 @@ import { isEventExcluded } from "./test-chart.js";
 import { applicableChannel, isNotApplicable } from "./valve-summary.js";
 
 const types = { DP: "Differential pressure transducer", PD: "Pressure transducer", TH: "RTD" };
-export const instrumentColumns = ["Label", "Device", "Stable value", "Unit", "Notes"];
+export const instrumentColumns = ["Label", "Device", "Read value", "Unit", "Notes"];
 
 // Match source tags, independent of display aliases, graph order and zoom.
 export function instrumentLabel(device, channel, series) {
@@ -47,7 +47,10 @@ export function instrumentRows(run) {
         const decimals = unit === "mA" ? 2 : /^°[CF]$/.test(unit) ? 1 : 0;
         const fixed = point?.value.toFixed(decimals);
         const value = !point ? "—" : Number(fixed) === point.value ? fixed : String(point.value);
-        rows.push([label, types[label.slice(0, 2)], value, unit || "—", device?.comment?.trim() || ""]);
+        const key = JSON.stringify([device?.id ?? null, label, unit]);
+        const note = run.instrumentNotes?.[key];
+        rows.push({ key, cells: [label, types[label.slice(0, 2)], value, unit || "—"],
+          note: typeof note === "string" ? note : "" });
       }
     }
   }
