@@ -3,14 +3,14 @@ import { ContinuationImport, ContinuationHistory } from "./ContinuationImport.js
 import Icon from "./Icons.jsx";
 import ValveTables from "./ValveTables.jsx";
 import { applicableChannel, isValve } from "./valve-summary.js";
-import { valveTracks, feedbackTriggers, electricalTicks, alignedCommandEdges, ALIGNMENT_LABEL } from "./valve-timing.js";
+import { valveTracks, feedbackTriggers, electricalTicks } from "./valve-timing.js";
 import { assertValveReports, VALVE_FIELDS } from "./valve-edits.js";
 import { revisionNumber } from "./domain.js";
 import PhotoGallery from "./PhotoGallery.jsx";
 import { parsePronetaFiles } from "./proneta-parser.js";
 import { importNoteClarification } from "./proneta-notes.js";
 import { DEFAULT_TEST_SOFTWARE, importLabel, pdfRunLabels, runLabel, softwareLabel } from "./test-report-labels.js";
-import { isTestTimeRange, formatSourceTime, formatTestValue, isDigitalOutputChannel, isEventExcluded } from "./test-chart.js";
+import { isTestTimeRange, formatSourceTime, formatTestValue, isDigitalOutputChannel, isEventExcluded, timeResolutionLabel } from "./test-chart.js";
 import { buildAnnotatedTestChart, deviceCalculationTimeRange } from "./test-graph-annotations.js";
 import { testCommentDraftScope, readTestCommentDrafts, writeTestCommentDraft, removeTestCommentDraft } from "./test-comment-drafts.js";
 import { testCommentBlocks } from "./test-comment-format.js";
@@ -315,7 +315,7 @@ function buildValveDiagram(run, device, entries, timeRange, deviceTimeRange) {
   const signals = valveTracks(entries.filter(entry => applicableChannel(entry.channel)).map(entry => ({
     series: entry.series, channel: entry.channel, symbolicName: entry.channel.symbolicName,
     deviceName: device.name, deviceId: device.id, graphKey: entry.key, name: entry.displayName,
-  })));
+  })), device.valveReport?.operation);
   if (!signals.length) return null;
   const labels = pdfRunLabels(run, 1);
   const stations = new Map((run.stations || []).map((station, i) => [station.id, labels.station(station.name, i)]));
@@ -339,15 +339,14 @@ function buildValveDiagram(run, device, entries, timeRange, deviceTimeRange) {
   });
   const bottom = top - gap;
   const height = bottom + (rows[0].geometry.xTicks.some(tick => tick.dateLabel) ? 49 : 35);
-  return { width, height, bottom, rows, triggers: feedbackTriggers(rows), aligned: alignedCommandEdges(rows) };
+  return { width, height, bottom, rows, triggers: feedbackTriggers(rows) };
 }
 
 function ValveDiagram({ diagram, name, clock }) {
-  const { width, height, bottom, rows, triggers, aligned } = diagram;
+  const { width, height, bottom, rows, triggers } = diagram;
   const { startMs, endMs } = rows[0].geometry.domain;
   return <figure className="valve-timing">
     <figcaption><strong>Valve timing diagram</strong>
-      {aligned.length > 0 && <span className="valve-alignment-key">{ALIGNMENT_LABEL}</span>}
       {triggers.size > 0 && <span><i aria-hidden="true" />Feedback trigger</span>}
     </figcaption>
     <div className="test-chart-scroll" tabIndex={0} role="region" aria-label={name + " timing diagram"}>
@@ -358,12 +357,14 @@ function ValveDiagram({ diagram, name, clock }) {
           const middle = geometry.plot.top + geometry.plot.height / 2;
           const number = String(channel.sourceChannel ?? channel.channel ?? "—").replace(/^channel\s+/i, "");
           const location = [station, "Slot " + (channel.slot ?? "—"), "Ch " + number].filter(Boolean).join(" · ");
+          const resolution = timeResolutionLabel(chart.series);
           return <g key={chart.graphKey} transform={`translate(0 ${top})`} data-signal={role}
-            role="img" aria-label={title + ", " + geometry.unit + ", " + location}>
+            role="img" aria-label={[title, geometry.unit, location, resolution].join(", ")}>
             <title>{source ? title + " · " + source : title}</title>
-            <text x="14" y={middle - 9} className="valve-signal-name">{title.length > 19 ? title.slice(0, 18) + "…" : title}</text>
-            <text x="14" y={middle + 8}>{role === "POS" ? "Positioner current" : role.endsWith("FB") ? "Feedback voltage" : "Valve command"} ({geometry.unit})</text>
-            <text x="14" y={middle + 24}>{location.length > 25 ? location.slice(0, 24) + "…" : location}</text>
+            <text x="14" y={middle - 19} className="valve-signal-name">{title.length > 19 ? title.slice(0, 18) + "…" : title}</text>
+            <text x="14" y={middle - 3}>{role === "POS" ? "Positioner current" : role.endsWith("FB") ? "Feedback voltage" : "Valve command"} ({geometry.unit})</text>
+            <text x="14" y={middle + 12}>{location.length > 25 ? location.slice(0, 24) + "…" : location}</text>
+            <text x="14" y={middle + 27}>{resolution}</text>
             <ChartTraces chart={geometry} series={chart.series} timing showTime={geometry === rows.at(-1).geometry} />
           </g>;
         })}
@@ -373,10 +374,6 @@ function ValveDiagram({ diagram, name, clock }) {
             {[...markers].map(y => <circle key={y} cx={x} cy={y} r="4" />)}
           </g>)}
         </g>
-        {aligned.map(({ x, y, loggedTimeMs, timeMs }) =>
-          <rect className="valve-aligned-edge" key={x + ":" + y} x={x - 4} y={y - 4} width="8" height="8">
-            <title>Logged at {formatSourceTime(loggedTimeMs, true)} · Shown at {formatSourceTime(timeMs, true)}</title>
-          </rect>)}
         {rows.map(({ chart, geometry, top }) => <g key={chart.graphKey} transform={`translate(0 ${top})`}>
           <GraphCalculationAnnotations chart={geometry} triggers={triggers} />
         </g>)}
@@ -433,7 +430,14 @@ export function TestSeriesChart({ series, clock, timeRange = null, deviceTimeRan
   const calculationSummary = chart.annotations.map(calculationDescription).join("; ");
   return (
     <figure className="test-chart" ref={figure} onKeyDown={event => { if (event.key === "Escape" && picker) { event.preventDefault(); setPicker(null); } }}>
-      <figcaption><div><strong>{displayName}</strong>{displayName !== series.name && <small>Source: {series.name}</small>}</div><span>{chart.unit}</span></figcaption>
+      <figcaption>
+        <div>
+          <strong>{displayName}</strong>
+          {displayName !== series.name && <small>Source: {series.name}</small>}
+          <small>{timeResolutionLabel(series)}</small>
+        </div>
+        <span>{chart.unit}</span>
+      </figcaption>
       {canPick && <div className="test-point-picker" role="status">
         <strong>Picking {picker.field} point on {displayName}</strong>
         <p>Choose a recorded dot with the pointer or keyboard. You can also choose Manual time in the calculation editor.</p>

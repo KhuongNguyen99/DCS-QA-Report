@@ -8,6 +8,16 @@ export function formatSourceTime(timeMs, includeDate = false, includeMillisecond
   return includeDate ? `${iso.slice(0, 10)} ${time}` : time;
 }
 
+// Use the full source series. Zoom, tick spacing and the time between
+// recorded changes do not determine the time resolution of the log.
+export function hasSubsecondTimestamps(series) {
+  return series.points.some(point => Number.isFinite(point.timeMs) && point.timeMs % 1000 !== 0);
+}
+
+export function timeResolutionLabel(series) {
+  return hasSubsecondTimestamps(series) ? "Time resolution: <1 s" : "Time resolution: 1 s";
+}
+
 export function formatTestValue(value) {
   if (!Number.isFinite(value)) return "—";
   if (value === 0) return "0";

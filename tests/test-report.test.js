@@ -489,6 +489,7 @@ test("figure captions expand instrument tags and preserve channel locations", as
     assert.match(text, /Figure 2\. Measured current of pressure transducer\. rio-a \| Slot 11 \| Channel 2/);
     assert.match(text, /Figure 3\. Measured temperature for thermocouple tag TH-3510\. rio-a \| Slot 11 \| Channel 2/);
     assert.match(text, /Figure 4\. Positioner current\. rio-a \| Slot 11 \| Channel 2/);
+    assert.equal(text.match(/Time resolution: 1 s/g).length, 4);
   });
 });
 
@@ -2087,6 +2088,7 @@ test("valve timing diagrams align feedback edges, trigger guides, duration arrow
       const { page, rows, guides, lines, at } = readDiagram(pdf, tag);
       assert.deepEqual(page.split("\n").slice(page.split("\n").indexOf(tag) + 1).filter(text => titles.includes(text)), titles);
       assert.equal(rows.length, titles.length);
+      assert.equal(page.match(/Time resolution: 1 s/g).length, titles.length);
       assert.equal(page.match(/^\d\d:\d\d:\d\d$/gm).length, rows[0].xs.length, "one shared clock");
       assert.ok(rows.at(-1).top - rows.at(-1).bottom > rows[0].top - rows[0].bottom);
       assert.equal(guides.length, 2);
@@ -2114,6 +2116,50 @@ test("valve timing diagrams align feedback edges, trigger guides, duration arrow
   });
 });
 
+test("V-3541 manual closing time shows only a matching CLOSE_FB rise and keeps the saved duration", async () => {
+  await withFonts(async () => {
+    const state = reportValveState(), run = state.testRuns[0], device = run.devices[0];
+    const graph = run.graphTools.graphs[0];
+    run.devices = [device];
+    run.graphTools.graphs = [graph];
+    const [open, close] = graph.measurements;
+    function signal(suffix, events) {
+      const series = device.channels.find(c => c.symbolicName === "V-3541-" + suffix).series[0];
+      series.points = events.map(([seconds, value], i) => ({
+        timeMs: startMs + seconds * 1000, value, valid: true, rawValue: value + series.unit,
+        previousValue: i ? events[i - 1][1] : 0, sourceRow: 10 + i, sourceId: "source-log",
+      }));
+      return series;
+    }
+    signal("OPEN", [[13, 1], [164, 0]]);
+    signal("OPEN_FB", [[14, 0.32], [164, 0]]);
+    signal("CLOSE", [[185, 1], [192, 0]]);
+    const fb = signal("CLOSE_FB", [[186, 0.31], [192, 0]]);
+    signal("POS", [[14, 3.9], [77, 19.99], [185, 20.04], [186, 19.73], [190, 4.02]]);
+    open.end = createPointEndpoint(run, device.id, graph.graphKey, 1);
+    close.end = createPointEndpoint(run, device.id, graph.graphKey, 4);
+    close.start = { kind: "time", timeMs: startMs + 186000 };
+    const render = async () => readDiagram(await pdfContent(await createTestReportPdf({ state })), "V-3541");
+    const before = structuredClone(state);
+    const { page, guides, lines, rows } = await render();
+    assert.equal(guides.length, 2);
+    const x = guides[1].from.x;
+    assert.ok(lines.some(l => l.from.x === x && l.to.x === x && l.from.y < rows[1].top &&
+      l.from.y > rows[1].bottom && l.from.y !== l.to.y && !l.dash.length));
+    assert.match(page, /Open Time: 63 s/);
+    assert.match(page, /Close Time: 4 s/);
+    assert.deepEqual(state, before);
+    close.start.timeMs -= 1000;
+    assert.equal((await render()).guides.length, 1, "a nearby manual time is not an exact match");
+    close.start.timeMs += 1000;
+    fb.points[0].excluded = true;
+    assert.equal((await render()).guides.length, 1, "excluded feedback does not produce a guide");
+    fb.points[0].excluded = false;
+    fb.points.splice(1, 0, { ...fb.points[0], previousValue: 0.31, value: 0 });
+    assert.equal((await render()).guides.length, 1, "two transitions at the same time are ambiguous");
+  });
+});
+
 test("timing diagrams respect normally open strokes and omit cropped, unresolved or unrelated starts", async () => {
   await withFonts(async () => {
     const state = valveFixture(["V-3501-Y"]), run = state.testRuns[0], device = run.devices[0];
@@ -2127,6 +2173,9 @@ test("timing diagrams respect normally open strokes and omit cropped, unresolved
     assert.ok(Math.abs(cropped.guides[0].from.x - cropped.at(0.5)) < 0.01, "falling edge at 12 s");
     open.start.threshold = -1;
     close.start = {kind:"time", timeMs:startMs + 1000};
+    assert.equal((await diagram()).guides.length, 1, "an exact rising edge closes a normally open valve");
+    assert.equal((await diagram({ timeRanges })).guides.length, 0, "a cropped manual match stays off screen");
+    close.start.timeMs += 100;
     const other = await diagram();
     assert.equal(other.guides.length, 0);
     assert.doesNotMatch(other.page, /Feedback trigger/);
@@ -2163,6 +2212,7 @@ test("long valve calculations continue with their shared axis and visible trigge
       assert.match(page, /V-3541-CLOSE_FB/);
       assert.match(page, /V-3541-OPEN_FB/);
       assert.match(page, /Positioner current trend\nTag: V-3541-POS/);
+      assert.equal(page.match(/Time resolution: 1 s/g).length, 5);
       assert.match(page, /Feedback trigger/);
       assert.equal(page.match(/^\d\d:\d\d:\d\d$/gm).length, 7);
     }
@@ -2374,7 +2424,7 @@ test("V-3511 spaced CLOSE tags and feedback aliases use all five timing tracks",
     assert.match(page, /V-3511-CLOSE\n/);
     assert.match(page, /Open Time: 13 s/);
     assert.match(page, /Close Time: 14 s/);
-    assert.match(page, /Command edge shown 1 s later to match feedback/);
+    assert.doesNotMatch(page, /Command edge shown/);
     const edges = rows.slice(0, 4).map(row => lines.filter(line =>
       line.from.x === line.to.x && !line.dash.length && line.color[0] < 0.15 &&
       Math.abs(line.from.y - line.to.y) > 20 && line.from.y <= row.top && line.from.y >= row.bottom

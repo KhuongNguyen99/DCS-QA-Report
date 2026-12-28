@@ -777,6 +777,7 @@ test("a device shows separate mixed-unit graphs with individual scales and one s
   const h = await setup(t, { runs: [run] });
   const plots = h.document.querySelectorAll("svg[data-time-start]");
   assert.equal(plots.length, 2, "each populated signal gets its own graph; empty series add none");
+  for (const plot of plots) assert.match(plot.closest("figure").querySelector("figcaption").textContent, /Time resolution: 1 s/);
   assert.deepEqual(Array.from(h.document.querySelectorAll('.test-chart figcaption span'), label => label.textContent), ["mA", "State"]);
   assert.deepEqual(Array.from(plots[0].querySelectorAll("text"), label => label.textContent).slice(0, 5), ["0", "6.25", "12.5", "18.75", "25"]);
   assert.deepEqual(Array.from(plots[1].querySelectorAll("text"), label => label.textContent).slice(0, 2), ["0", "1"]);
@@ -872,6 +873,7 @@ test("selected-graph point picking keeps foreign source identities through dupli
   await h.click(h.button('Pick start point from selected graph'));
   let picker = h.query('.test-graph-point-picker');
   assert.ok(picker);
+  assert.match(picker.querySelector(".test-graph-point-picker-range").textContent, /Time resolution: 1 s/);
   assert.equal(picker.querySelector('form'), null, 'the inline picker never nests a form');
   assert.equal(picker.querySelector('svg').dataset.pickerTimeStart, String(startMs + 5000));
   assert.equal(picker.querySelector('svg').dataset.pickerTimeEnd, String(startMs + 35_000));
@@ -2448,7 +2450,9 @@ test("the single summary keeps legacy dual-solenoid drafts and restores the corr
 });
 
 test("V-3511 uses one timing diagram with aligned feedback triggers, editable signals and a shared crop", async t => {
-  const run = withValve3511(savedRun()), before = structuredClone(run);
+  const run = withValve3511(savedRun());
+  run.graphTools.graphs[1].measurements[1].start = { kind: "time", timeMs: run.clock.startMs + 21000 };
+  const before = structuredClone(run);
   const h = await setup(t, { runs: [run] });
   const diagram = () => h.query(".valve-timing");
   const triggers = () => Array.from(diagram().querySelectorAll(".valve-trigger"));
@@ -2459,8 +2463,11 @@ test("V-3511 uses one timing diagram with aligned feedback triggers, editable si
   assert.equal(triggers().length, 2);
   assert.match(diagram().textContent, /Open Time: 13 s/);
   assert.match(diagram().textContent, /Close Time: 14 s/);
-  assert.match(diagram().textContent, /Command edge shown 1 s later to match feedback/);
-  assert.equal(diagram().querySelectorAll(".valve-aligned-edge").length, 2);
+  assert.doesNotMatch(diagram().textContent, /Command edge shown/);
+  for (const row of rows) {
+    assert.match(row.textContent, /Time resolution: 1 s/);
+    assert.match(row.getAttribute("aria-label"), /Time resolution: 1 s/);
+  }
   const pointXs = row => Array.from(row.querySelectorAll(".test-observation"), point => point.getAttribute("cx"));
   assert.deepEqual(pointXs(rows[0]), pointXs(rows[1]));
   assert.deepEqual(pointXs(rows[2]), pointXs(rows[3]));
@@ -2473,9 +2480,9 @@ test("V-3511 uses one timing diagram with aligned feedback triggers, editable si
   }
   await applyRange(h, 5000, 40000);
   assert.equal(triggers().length, 1);
-  assert.equal(diagram().querySelectorAll(".valve-aligned-edge").length, 1);
+  assert.equal(diagram().textContent.match(/Time resolution: 1 s/g).length, 5);
   await applyRange(h, 5000, 30000);
-  assert.equal(diagram().querySelectorAll(".valve-aligned-edge").length, 0);
+  assert.equal(triggers().length, 1);
   assert.doesNotMatch(diagram().textContent, /Command edge shown/);
   assert.match(diagram().textContent, /Open Time: 13 s/);
   await h.click(h.button("Reset to auto"));

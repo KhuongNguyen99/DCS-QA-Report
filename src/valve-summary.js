@@ -48,6 +48,13 @@ function calibrationRange(positions, notes) {
   return { closedMa: min.toFixed(2), openMa: max.toFixed(2), min, max };
 }
 
+export function valveStroke(name) {
+  const normalized = name.trim().replace(/[_\s-]+/g, " ");
+  if (/^open(?:ing)?(?: time| duration)?$/i.test(normalized)) return "OPEN";
+  if (/^(?:close|closing)(?: time| duration)?$/i.test(normalized)) return "CLOSE";
+  return null;
+}
+
 export function valveRows(devices, chartsByDevice) {
   const rows = [];
   for (const device of devices) {
@@ -73,8 +80,7 @@ export function valveRows(devices, chartsByDevice) {
     if (status !== "Passed") timing.push(status === "Failed" ? "Device failed." : "Test result pending.");
     function stroke(open) {
       const label = open ? "Open" : "Close";
-      const pattern = open ? /^open(?:ing)?(?: time| duration)?$/i : /^(?:close|closing)(?: time| duration)?$/i;
-      const matches = measurements.filter(m => pattern.test(m.measurement.name.trim().replace(/[_\s-]+/g, " ")));
+      const matches = measurements.filter(m => valveStroke(m.measurement.name) === label.toUpperCase());
       const result = matches[0]?.result;
       if (matches.length !== 1 || result.status !== "resolved") {
         timing.push(label + (matches.length > 1 ? " time ambiguous." : matches.length ? " time unresolved." : " time missing."));

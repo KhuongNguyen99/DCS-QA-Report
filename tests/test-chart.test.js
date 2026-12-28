@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildTestChart, deviceChartTimeRange, formatSourceTime, formatTestValue, isTestTimeRange } from "../src/test-chart.js";
+import { buildTestChart, deviceChartTimeRange, formatSourceTime, formatTestValue, isTestTimeRange, timeResolutionLabel } from "../src/test-chart.js";
 
 const startMs = Date.UTC(2026, 10, 19, 19, 17);
 const clock = { startMs, endMs: startMs + 392_000 };
@@ -26,6 +26,13 @@ const curveAt = (curve, t) => {
   return { x: points.reduce((sum, point, index) => sum + point.x * weights[index], 0),
     y: points.reduce((sum, point, index) => sum + point.y * weights[index], 0) };
 };
+
+test("time resolution follows recorded timestamps even with long gaps and repeated readings", () => {
+  const series = { points: [point(0, 4), point(0, 5), point(63000, 20)] };
+  assert.equal(timeResolutionLabel(series), "Time resolution: 1 s");
+  series.points.push(point(63125, 19));
+  assert.equal(timeResolutionLabel(series), "Time resolution: <1 s");
+});
 
 test("positioner and pressure current graphs default to 0–25 mA and Celsius to 20–30", () => {
   for (const name of ["V-3511-POS", "V-3511_POS", "PD-3511", "DP-3511", " pd-3511 "]) {

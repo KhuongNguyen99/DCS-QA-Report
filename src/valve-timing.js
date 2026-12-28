@@ -1,31 +1,38 @@
-import { formatTestValue, isEventExcluded } from "./test-chart.js";
-import { feedbackAtTarget, valveTag } from "./valve-summary.js";
+import { formatTestValue, hasSubsecondTimestamps, isEventExcluded } from "./test-chart.js";
+import { feedbackAtTarget, valveStroke, valveTag } from "./valve-summary.js";
+import { defaultValveOperation, valveOperation } from "./valve-edits.js";
 
-export const ALIGNMENT_LABEL = "Command edge shown 1 s later to match feedback";
+// A log may contain several voltage samples in one second. Only count
+// transitions across the feedback threshold, in the recorded direction.
+function feedbackEdge(series, point) {
+  const { value, previousValue } = point;
+  if (point.valid === false || point.previousValid === false || !Number.isFinite(point.timeMs)
+    || !Number.isFinite(value) || !Number.isFinite(previousValue)) return;
+  if (series.kind === "digital") {
+    if ((value === 0 || value === 1) && previousValue === 1 - value) return value;
+    return;
+  }
+  const unit = series.unit?.trim().toLowerCase();
+  if (unit !== "v" && unit !== "mv") return;
+  const scale = unit === "mv" ? 1000 : 1;
+  const high = value > previousValue;
+  if (!feedbackAtTarget(previousValue / scale, high) && feedbackAtTarget(value / scale, high)) return Number(high);
+}
 
 // Only the timing diagram uses these coordinates. Original events, graph
 // keys, calculation endpoints and the detailed charts keep the source clock.
 function commandPlot(command, feedback) {
   if (command.kind !== "digital" || !feedback) return command;
-  const unit = feedback.unit?.trim().toLowerCase();
-  if (feedback.kind !== "digital" && unit !== "v" && unit !== "mv") return command;
   const second = 1000;
-  const subsecond = p => Number.isFinite(p.timeMs) && p.timeMs % second !== 0;
-  if (command.points.some(subsecond) || feedback.points.some(subsecond)) return command;
+  if (hasSubsecondTimestamps(command) || hasSubsecondTimestamps(feedback)) return command;
 
-  // Use electrical polarity even for normally open valves. Several voltage
-  // samples may share a second, so identify crossings, not just nonzero values.
   const edges = new Map();
-  const scale = feedback.kind !== "digital" && unit === "mv" ? 1000 : 1;
   for (const [index, point] of feedback.points.entries()) {
-    if (isEventExcluded(feedback, index) || point.valid === false || point.previousValid === false
-      || !Number.isFinite(point.timeMs) || !Number.isFinite(point.value) || !Number.isFinite(point.previousValue)) continue;
-    if (feedback.kind === "digital" && (![0, 1].includes(point.value) || point.previousValue !== 1 - point.value)) continue;
-    const from = point.previousValue / scale, to = point.value / scale;
-    const high = to > from;
-    if (feedbackAtTarget(from, high) || !feedbackAtTarget(to, high)) continue;
+    if (isEventExcluded(feedback, index)) continue;
+    const edge = feedbackEdge(feedback, point);
+    if (edge === undefined) continue;
     const { timeMs } = point;
-    edges.set(timeMs, edges.has(timeMs) ? null : Number(high));
+    edges.set(timeMs, edges.has(timeMs) ? null : edge);
   }
   if (!edges.size) return command;
   const points = command.points.map((point, i, all) => {
@@ -39,13 +46,6 @@ function commandPlot(command, feedback) {
     return { ...point, loggedTimeMs: timeMs, timeMs: target };
   });
   return { ...command, points };
-}
-
-// Build markers from the visible geometry, so zoomed views show only the
-// adjustments that actually appear on that page.
-export function alignedCommandEdges(rows) {
-  return rows.flatMap(row => row.geometry.points.filter(p => p.loggedTimeMs !== undefined)
-    .map(p => ({ x: p.x, y: row.top + p.y, loggedTimeMs: p.loggedTimeMs, timeMs: p.timeMs })));
 }
 
 // Keep the full plotted range, with evenly spaced, readable electrical units.
@@ -72,7 +72,7 @@ export function electricalTicks({ unit, domain: { min, max }, plot, yTicks }) {
 
 // Resolve the individual signals from the original valve tags, even when
 // the inspector has renamed or rearranged graphs in the browser.
-export function valveTracks(charts) {
+export function valveTracks(charts, operation) {
   const valve = valveTag(charts[0]?.deviceName);
   if (!/^V-\d/.test(valve)) return [];
   const signals = new Map();
@@ -89,6 +89,9 @@ export function valveTracks(charts) {
   }
   const dual = ["CLOSE", "OPEN"].every(side => signals.has(side) || signals.has(side + "-FB"));
   if (!dual && !(signals.has("FB") && signals.has("POS"))) return [];
+  const selected = valveOperation(operation) ?? defaultValveOperation(valve);
+  const strokeEdges = dual ? { "OPEN-FB": { OPEN: 1 }, "CLOSE-FB": { CLOSE: 1 } }
+    : selected.dual ? {} : { FB: selected.normallyOpen ? { OPEN: 0, CLOSE: 1 } : { OPEN: 1, CLOSE: 0 } };
   const order = dual ? ["CLOSE", "CLOSE-FB", "OPEN", "OPEN-FB", "POS"] : ["CMD", "FB", "POS"];
   return order.filter(role => signals.has(role)).map(role => {
     const chart = signals.get(role);
@@ -99,23 +102,36 @@ export function valveTracks(charts) {
     const feedback = signals.get(partner);
     const plotSeries = feedback && !ambiguous.has(role) && !ambiguous.has(partner)
       ? commandPlot(chart.series, feedback.series) : chart.series;
-    return { role, chart, plotSeries, title, source: sameTag ? null : raw };
+    const edges = ambiguous.has(role) ? undefined : strokeEdges[role];
+    return { role, chart, plotSeries, title, source: sameTag ? null : raw, edges };
   });
 }
 
-// Match the resolved start to a visible feedback point by identity. This
-// respects falling edges, selected points, exclusions and bounded triggers.
-// Never move an off-screen trigger to the edge of a cropped diagram.
+// A manual time has no point identity. Show a guide only when a single
+// visible transition on the corresponding feedback matches that exact time.
+function manualTrigger(tracks, name, timeMs) {
+  const stroke = valveStroke(name);
+  const source = tracks.find(track => track.edges?.[stroke] !== undefined);
+  if (!source) return;
+  const candidates = source.geometry.points.filter(p =>
+    p.timeMs === timeMs && feedbackEdge(source.chart.series, p) !== undefined);
+  if (candidates.length === 1 && feedbackEdge(source.chart.series, candidates[0]) === source.edges[stroke])
+    return { source, point: candidates[0] };
+}
+
 export function feedbackTriggers(tracks) {
   const triggers = new Map();
   const matches = (track, ref) => track.chart.deviceId === ref.deviceId && track.chart.graphKey === ref.graphKey;
   for (const { role, measurements } of tracks) {
-    for (const { result } of measurements) {
+    for (const { measurement, result } of measurements) {
       const { start, end } = result;
       if (result.status !== "resolved") continue;
-      if (role !== "POS" && !tracks.some(track => track.role === "POS" && matches(track, end))) continue;
-      const source = tracks.find(track => track.role.endsWith("FB") && matches(track, start));
-      const point = source?.geometry.points.find(p => p.pointIndex === start.pointIndex && p.timeMs === start.timeMs);
+      const endsOnPositioner = tracks.some(track => track.role === "POS" && matches(track, end));
+      if (role !== "POS" && !endsOnPositioner) continue;
+      const manual = start.kind === "time" && endsOnPositioner
+        ? manualTrigger(tracks, measurement.name, start.timeMs) : null;
+      const source = manual?.source ?? tracks.find(track => track.role.endsWith("FB") && matches(track, start));
+      const point = manual?.point ?? source?.geometry.points.find(p => p.pointIndex === start.pointIndex && p.timeMs === start.timeMs);
       if (!point) continue;
       if (!triggers.has(point.x)) triggers.set(point.x, new Set());
       triggers.get(point.x).add(source.top + point.y);

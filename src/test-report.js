@@ -1,10 +1,10 @@
-import { valveTracks, feedbackTriggers, electricalTicks, alignedCommandEdges, ALIGNMENT_LABEL } from "./valve-timing.js";
+import { valveTracks, feedbackTriggers, electricalTicks } from "./valve-timing.js";
 import { valveRows, isValvePositioner, isNotApplicable, applicableChannel, CURRENT_BAND } from "./valve-summary.js";
 import { jsPDF } from "jspdf";
 import { revisionNumber } from "./domain.js";
 import { assertValveReports, VALVE_FIELDS } from "./valve-edits.js";
 import { reportDate, drawCover, drawReportFooter, fitImageInBox, loadReportLogo, printableText, reportSignatories } from "./report.js";
-import { buildTestChart, formatSourceTime, isTestTimeRange, isDigitalOutputChannel, isEventExcluded } from "./test-chart.js";
+import { buildTestChart, formatSourceTime, isTestTimeRange, isDigitalOutputChannel, isEventExcluded, timeResolutionLabel } from "./test-chart.js";
 import { isGraphOrder, orderDeviceGraphs } from "./test-graph-order.js";
 import { assertGraphTools, getDeviceDisplayName, runGraphEntries, resolveGraphMeasurement } from "./test-graph-tools.js";
 import { buildAnnotatedTestChart, deviceCalculationTimeRange, formatGraphMeasurementResult } from "./test-graph-annotations.js";
@@ -355,7 +355,8 @@ function reportWriter(doc, y) {
     });
     const source = series.name && name !== series.name ? " | Tag: " + series.name : "";
     const separator = width < 250 ? "\n" : " ";
-    const legend = "Figure " + figure + ". " + description + "." + separator + location + source;
+    const legend = "Figure " + figure + ". " + description + "." + separator + location + source
+      + (compact ? "\n" : " | ") + chart.resolution;
     const titleStyle = { size: 10, bold: true, gap: 3, lineHeight: 14.5 };
     const legendStyle = { size: 8, color: COLOR.muted, gap: 10, lineHeight: 11 };
     const heightFor = (value, style) => {
@@ -377,17 +378,18 @@ function reportWriter(doc, y) {
     const labelWidth = 132, left = PAGE.margin + labelWidth, gap = 13;
     const padding = { left: 46, right: 23, top: 0, bottom: 0 };
     const dense = signals.length > 3;
-    const tracks = signals.map(({ chart, role, title, source, plotSeries }) => {
+    const tracks = signals.map(({ chart, role, title, source, plotSeries, edges }) => {
       const labels = [];
       function add(text, size, bold = false) {
         textStyle(doc, size, bold);
         for (const line of paragraphLines(doc, text, labelWidth - 6))
-          labels.push({ line, size, bold, height: size + 3 });
+          labels.push({ line, size, bold, height: size + 1.75 });
       }
       add(title, 10, true);
       if (source) add("Tag: " + source, 7.5);
       add(chart.description, 8);
       add(chart.location, 7.5);
+      add(chart.resolution, 7.5);
       const labelHeight = labels.reduce((sum, item) => sum + item.height, 0);
       const height = Math.max(labelHeight, role === "POS" ? (dense ? 86 : 121) : (dense ? 40 : 72));
       function plot(measurements) {
@@ -399,7 +401,7 @@ function reportWriter(doc, y) {
           measureAnnotationText: value => doc.getTextWidth(printableText(value)),
         });
       }
-      return { chart, role, labels, labelHeight, height, plot, geometry: plot(chart.measurements) };
+      return { chart, role, edges, labels, labelHeight, height, plot, geometry: plot(chart.measurements) };
     });
     const headingHeight = 24;
     const axisHeight = tracks[0].geometry.xTicks.some(tick => tick.dateLabel) ? 37 : 28;
@@ -466,28 +468,17 @@ function reportWriter(doc, y) {
         for (const [x, markers] of triggers)
           for (const marker of markers) doc.circle(left + x, y + marker, 2.6, "FD");
       }
-      const aligned = alignedCommandEdges(rows);
-      if (aligned.length) {
-        textStyle(doc, 8.5, true, COLOR.blue);
-        const key = PAGE.width / 2 - doc.getTextWidth(ALIGNMENT_LABEL) / 2;
-        doc.text(ALIGNMENT_LABEL, key, y + 10);
-        doc.setDrawColor(...COLOR.blue);
-        doc.setFillColor(255, 255, 255);
-        doc.setLineWidth(1.25);
-        doc.rect(key - 11, y + 4.5, 5, 5, "FD");
-        for (const point of aligned) doc.rect(left + point.x - 2.5, y + point.y - 2.5, 5, 5, "FD");
-      }
       for (const row of rows) drawAnnotations(row.geometry, left, y + row.top, triggers);
       y += bottom + axisHeight;
     }
     return true;
   }
-  function chartGrid(charts, clock, timeRange, deviceTimeRange) {
+  function chartGrid(charts, clock, timeRange, deviceTimeRange, operation) {
     const gap = 18;
     textStyle(doc, 20, true);
     const pageTitleLines = doc.splitTextToSize(printableText(sectionTitle + " (continued)"), WIDTH).length;
     const capacity = PAGE.bottom - (55 + pageTitleLines * 24 + 4);
-    const tracks = valveTracks(charts);
+    const tracks = valveTracks(charts, operation);
     const timed = tracks.length && timingDiagram(tracks, clock, timeRange, deviceTimeRange, capacity)
       ? tracks.map(track => track.chart) : [];
     const other = charts.filter(chart => !timed.includes(chart));
@@ -707,7 +698,7 @@ function figureDescription(series, channel, deviceName) {
 function channelChart(series, channel, run, deviceName, { deviceId, graphKey, name = series.name || "Recorded signal", style = "auto", measurements = [] } = {}) {
   return { series, name, style, measurements, deviceId, graphKey, deviceName, symbolicName: channel.symbolicName, description: figureDescription(series, channel, deviceName),
     location: `${stationName(run, channel.stationId)} | Slot ${channel.slot ?? "unspecified"} | ${channelLabel(channel)}`,
-    showInitialState: isDigitalOutputChannel(channel) };
+    resolution: timeResolutionLabel(series), showInitialState: isDigitalOutputChannel(channel) };
 }
 
 function channelDetails(writer, channel, run, { deferCharts = false, multiple = false, deviceName, manualAssessment = false } = {}) {
@@ -1070,7 +1061,7 @@ export async function createTestReportPdf({ state, runId = null, backend, previe
         deferCharts: true, deviceName: device.name, manualAssessment,
       });
       const { timeRange, deviceTimeRange } = deviceRanges.get(device);
-      const displayed = writer.chartGrid(charts, run.clock, timeRange, deviceTimeRange);
+      const displayed = writer.chartGrid(charts, run.clock, timeRange, deviceTimeRange, device.valveReport?.operation);
       if (!compactTimes) graphMeasurements(writer, displayed);
       reportComment(writer, "Device comment", device.comment);
       for (const { series, name } of displayed) seriesAudit(writer, series, name);

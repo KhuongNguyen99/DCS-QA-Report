@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { buildTestChart, formatSourceTime, formatTestValue, isDigitalOutputChannel, isTestTimeRange } from "./test-chart.js";
+import { buildTestChart, formatSourceTime, formatTestValue, isDigitalOutputChannel, isTestTimeRange, timeResolutionLabel } from "./test-chart.js";
 import { createPointEndpoint } from "./test-graph-tools.js";
 import { importLabel } from "./test-report-labels.js";
 import "./graph-point-picker.css";
@@ -55,7 +55,7 @@ export default function GraphPointPicker({ run, entry, label, timeRange, disable
     {entry && entry.name !== entry.series.name && <p>Source: {entry.series.name}</p>}
     {chartError ? <p className="field-error" role="alert">{chartError}</p> : <>
       <p id={`${id}-help`}>Choose a recorded dot or use the list below. The list identifies overlapping readings by source row and event number.</p>
-      <p className="test-graph-point-picker-range">Device time axis: {formatSourceTime(timeRange.startMs, true, true)} – {formatSourceTime(timeRange.endMs, true, true)}{run.clock.basis === "absolute" && " UTC"}.</p>
+      <p className="test-graph-point-picker-range">Device time axis: {formatSourceTime(timeRange.startMs, true, true)} – {formatSourceTime(timeRange.endMs, true, true)}{run.clock.basis === "absolute" && " UTC"} · {timeResolutionLabel(entry.series)}</p>
       <div className="test-graph-point-picker-scroll"><svg viewBox={`0 0 ${chart.width} ${chart.height}`} role="group"
         aria-label={`${graphName}: choose a recorded ${field} point within the Device time axis`}
         data-picker-time-start={chart.domain.startMs} data-picker-time-end={chart.domain.endMs}>
