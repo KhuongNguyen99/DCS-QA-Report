@@ -44,10 +44,14 @@ function ValveField({ row, field, onChange, disabled }) {
   if (note && !onChange && !value) return null;
   return <div className={manual ? "valve-manual" : ""}>
     {note && <span className="valve-note-label">{field === "travelNote" ? "Travel" : "Calibration"}</span>}
-    {!onChange ? <span>{value || "—"}{manual && <small>Manual</small>}</span> :
+    {!onChange ? <span>{value || "—"}{current && value && " mA"}{manual && <small>Manual</small>}</span> :
       choices ? <select {...props}>{choices.map(item => <option key={item}>{item}</option>)}</select> :
       note ? <textarea {...props} rows={2} maxLength={limit} placeholder="Add a note" /> :
-      <input {...props} maxLength={limit} inputMode={current ? "decimal" : "text"} placeholder="—" />}
+      current ? <div className="valve-current">
+        <input {...props} maxLength={limit} inputMode="decimal" placeholder="—" />
+        <span aria-hidden="true">mA</span>
+      </div> :
+      <input {...props} maxLength={limit} inputMode="text" placeholder="—" />}
     {manual && onChange && <div className="valve-original">
       <button type="button" disabled={disabled} aria-label={"Restore automatic " + name}
         onClick={() => onChange(device.id, field, undefined)}>Restore Auto</button>
@@ -58,6 +62,7 @@ function ValveField({ row, field, onChange, disabled }) {
 }
 
 const calibrationFields = ["positioner", "operation", "closedMa", "openMa"];
+const columnHeading = key => VALVE_FIELDS[key].heading ?? VALVE_FIELDS[key].label;
 export default function ValveTables({ run, entries, rangeFor, onChange, disabled, onSave, closed }) {
   const [expanded, setExpanded] = useState(false);
   const devices = (run.devices || []).filter(device => isValve(device) && !isNotApplicable(device.status)
@@ -90,13 +95,13 @@ export default function ValveTables({ run, entries, rangeFor, onChange, disabled
           <table aria-label="Positioner calibration and valve travel times">
             <thead><tr>
               <th scope="col">Valve</th>
-              {calibrationFields.map(key => <th key={key} scope="col">{VALVE_FIELDS[key].label}</th>)}
+              {calibrationFields.map(key => <th key={key} scope="col">{columnHeading(key)}</th>)}
               <th scope="col">Opening</th><th scope="col">Closing</th><th scope="col">Result</th><th scope="col">Notes</th>
             </tr></thead>
             <tbody>{rows.map(row => (
               <tr key={row.device.id} className={row.review ? "valve-review" : ""}>
                 <th scope="row">{row.device.name}{row.review && <small>Review</small>}</th>
-                {calibrationFields.map(field => <td key={field} data-label={VALVE_FIELDS[field].label}>
+                {calibrationFields.map(field => <td key={field} data-label={columnHeading(field)}>
                   <ValveField field={field} row={row} onChange={onChange} disabled={disabled} />
                 </td>)}
                 <td data-label="Opening">{row.opening}</td>

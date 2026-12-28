@@ -14,12 +14,14 @@ export function valveOperation(value) {
   return OPERATIONS.find(option => option.label === value || option.legacy.includes(value));
 }
 
+const currentField = heading => ({ heading, label: heading + " (mA)", current: true, limit: 16 });
+
 // A missing field follows the chart. A blank note suppresses its generated text.
 export const VALVE_FIELDS = {
   positioner: { label: "Positioner", limit: 80 },
   operation: { label: "Operation", choices: OPERATIONS.map(option => option.label) },
-  closedMa: { label: "Closed (mA)", current: true, limit: 16 },
-  openMa: { label: "Open (mA)", current: true, limit: 16 },
+  closedMa: currentField("Closed Current"),
+  openMa: currentField("Open Current"),
   calibrationNote: { label: "Calibration note", note: true, limit: 500 },
   travelNote: { label: "Travel time note", note: true, limit: 500 },
 };

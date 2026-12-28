@@ -2272,7 +2272,7 @@ test("positioner calibration uses actual minimum and maximum chart samples indep
       return pdf.pages.find(p => p.includes("Valve summary")).replace(/\s+/g, " ");
     };
     const full = await summary({});
-    assert.match(full, /Closed · Min Open · Max/);
+    assert.match(full, /Closed Current Open Current Opening Closing/);
     assert.match(full, /V-3501-POS NC - Spring load 3.98 mA 20.04 mA/);
     assert.match(full, /V-3501-Y-POS NO - Spring load 4.05 mA 19.99 mA/);
     assert.match(full, /V-3561-POS NC - Spring load - - - - Passed Calibration - No valid current readings in range/);

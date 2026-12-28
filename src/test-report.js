@@ -2,7 +2,7 @@ import { valveTracks, feedbackTriggers, electricalTicks, alignedCommandEdges, AL
 import { valveRows, isValvePositioner, isNotApplicable, applicableChannel, CURRENT_BAND } from "./valve-summary.js";
 import { jsPDF } from "jspdf";
 import { revisionNumber } from "./domain.js";
-import { assertValveReports } from "./valve-edits.js";
+import { assertValveReports, VALVE_FIELDS } from "./valve-edits.js";
 import { reportDate, drawCover, drawReportFooter, fitImageInBox, loadReportLogo, printableText, reportSignatories } from "./report.js";
 import { buildTestChart, formatSourceTime, isTestTimeRange, isDigitalOutputChannel, isEventExcluded } from "./test-chart.js";
 import { isGraphOrder, orderDeviceGraphs } from "./test-graph-order.js";
@@ -815,8 +815,8 @@ function valveSummary(writer, run, deviceGraphs) {
   const centered = (label, width) => ({ label, width, align: "center" });
   writer.table([
     { label: "Valve", width: 58 }, { label: "Positioner", width: 78 }, { label: "Operation", width: 88 },
-    centered("Closed · Min", 62), centered("Open · Max", 62), centered("Opening", 51),
-    centered("Closing", 51), centered("Result", 56), { label: "Notes", width: WIDTH - 506 },
+    centered(VALVE_FIELDS.closedMa.heading, 68), centered(VALVE_FIELDS.openMa.heading, 68),
+    centered("Opening", 48), centered("Closing", 48), centered("Result", 50), { label: "Notes", width: WIDTH - 506 },
   ], rows.map(row => row.cells), {
     caption: "Positioner calibration and valve travel times",
     compact: true,

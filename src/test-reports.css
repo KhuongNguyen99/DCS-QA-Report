@@ -313,9 +313,11 @@
 .valve-scroll thead th:first-child { width: 98px; padding-left: 12px; }
 .valve-scroll thead th:nth-child(2) { width: 138px; }
 .valve-scroll thead th:nth-child(3) { width: 152px; }
-.valve-scroll thead th:is(:nth-child(4), :nth-child(5)) { width: 82px; }
+.valve-scroll thead th:is(:nth-child(4), :nth-child(5)) { width: 104px; }
 .valve-scroll thead th:is(:nth-child(6), :nth-child(7)) { width: 67px; }
 .valve-scroll thead th:nth-child(8) { width: 78px; }
+.valve-current { display: flex; align-items: center; gap: 4px; }
+.valve-current input { min-width: 0; flex: 1; }
 .valve-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); gap: 8px; }
 .valve-note-label { display: block; margin-bottom: 3px; font-size: 11px; font-weight: 600; color: #52634e; }
 .valve-scroll :is(input, select, textarea) { font-size: 12px; line-height: 1.4; padding: 8px 6px; }

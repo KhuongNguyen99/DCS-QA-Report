@@ -2308,19 +2308,22 @@ test("valve table edits survive draft recovery, save, reset and closed revision 
   const h = await setup(t, { runs: [run] });
   const field = (page, label) => page.query('[aria-label="' + label + ' for V-3501-Y"]');
   await h.click(h.query(".valve-toggle"));
-  assert.equal(field(h, "Closed (mA)").value, "4.06");
-  assert.equal(field(h, "Open (mA)").value, "19.98");
+  assert.equal(field(h, "Closed Current (mA)").value, "4.06");
+  assert.equal(field(h, "Open Current (mA)").value, "19.98");
   assert.equal(field(h, "Operation").value, "NO - Spring load");
   assert.deepEqual(Array.from(field(h, "Operation").options, option => option.text),
     ["NC - Spring load", "NO - Spring load", "dual solenoids"]);
   assert.equal(h.document.querySelectorAll(".valve-tables table").length, 1);
+  assert.deepEqual(Array.from(h.document.querySelectorAll(".valve-tables thead th"), th => th.textContent).slice(3, 5),
+    ["Closed Current", "Open Current"]);
   const row = field(h, "Calibration note").closest("tr");
+  for (const index of [3, 4]) assert.equal(row.cells[index].textContent, "mA");
   assert.equal(row, field(h, "Travel time note").closest("tr"));
   assert.equal(row.cells.length, 9);
   assert.equal(row.cells[7].textContent, "Passed");
   assert.ok(row.classList.contains("valve-review"), "missing times flag the whole valve");
-  await h.fill(field(h, "Closed (mA)"), "4.12");
-  await h.fill(field(h, "Open (mA)"), "20.01");
+  await h.fill(field(h, "Closed Current (mA)"), "4.12");
+  await h.fill(field(h, "Open Current (mA)"), "20.01");
   await h.select(field(h, "Operation"), "dual solenoids");
   await h.fill(field(h, "Positioner"), "POS-A");
   await h.fill(field(h, "Calibration note"), "Bench test.");
@@ -2342,9 +2345,9 @@ test("valve table edits survive draft recovery, save, reset and closed revision 
   assert.deepEqual(saved.graphTools, original.graphTools);
   assert.deepEqual(run, original);
   await r.settle();
-  assert.equal(field(r, "Closed (mA)").value, "4.12");
-  await r.click(r.button("Restore automatic Closed (mA) for V-3501-Y"));
-  assert.equal(field(r, "Closed (mA)").value, "4.06");
+  assert.equal(field(r, "Closed Current (mA)").value, "4.12");
+  await r.click(r.button("Restore automatic Closed Current (mA) for V-3501-Y"));
+  assert.equal(field(r, "Closed Current (mA)").value, "4.06");
   await r.fill(field(r, "Travel time note"), "");
   await r.click(r.button("Save test run"));
   const edits = r.window.calls[1].payload.devices[0].valveReport;
@@ -2353,6 +2356,7 @@ test("valve table edits survive draft recovery, save, reset and closed revision 
   await r.settle();
   await r.configure({ project: { ...project, status: "closed" }, readOnly: true });
   assert.match(r.query(".valve-tables").textContent, /dual solenoids/);
+  assert.match(r.query(".valve-tables").textContent, /4\.06 mA/);
   assert.equal(r.query(".valve-tables input, .valve-tables textarea, .valve-tables select"), null);
   assert.match(r.query(".valve-tables").textContent, /Bench test complete/);
 });
@@ -2362,11 +2366,11 @@ test("valve overrides validate before save and do not transfer to different sour
   delete run.devices[0].channels[0].series[0].points[3].excluded;
   const h = await setup(t, { runs: [run] });
   await h.click(h.query(".valve-toggle"));
-  await h.fill(h.query('[aria-label="Open (mA) for V-3501-Y"]'), "4x");
+  await h.fill(h.query('[aria-label="Open Current (mA) for V-3501-Y"]'), "4x");
   await h.click(h.button("Save test run"));
   assert.equal(h.window.calls.length, 0);
   assert.match(h.text(), /Enter a number in mA/);
-  await h.click(h.button("Restore automatic Open (mA) for V-3501-Y"));
+  await h.click(h.button("Restore automatic Open Current (mA) for V-3501-Y"));
   await h.fill(h.query('[aria-label="Calibration note for V-3501-Y"]'), "Old note");
   const fresh = valveRun();
   fresh.sources[0].sha256 = "cd".repeat(32);
@@ -2403,8 +2407,8 @@ test("automatic valve cells follow the graph window, manual values remain fixed 
   const run = valveRun();
   const h = await setup(t, { runs: [run] });
   await h.click(h.query(".valve-toggle"));
-  const closed = () => h.query('[aria-label="Closed (mA) for V-3501-Y"]');
-  const open = () => h.query('[aria-label="Open (mA) for V-3501-Y"]');
+  const closed = () => h.query('[aria-label="Closed Current (mA) for V-3501-Y"]');
+  const open = () => h.query('[aria-label="Open Current (mA) for V-3501-Y"]');
   await h.fill(closed(), "4.18");
   await h.fill(h.query('[name="rangeStart"]'), String(startMs + 1500));
   await h.click(h.button("Apply time range"));
@@ -2414,7 +2418,7 @@ test("automatic valve cells follow the graph window, manual values remain fixed 
   await h.click(h.button("Reset to auto"));
   assert.equal(open().value, "19.98");
   assert.equal(closed().value, "4.18");
-  await h.click(h.button("Restore automatic Closed (mA) for V-3501-Y"));
+  await h.click(h.button("Restore automatic Closed Current (mA) for V-3501-Y"));
   await h.click(h.button("Save test run"));
   assert.equal(Object.hasOwn(h.window.calls[0].payload.devices[0], "valveReport"), false);
   await h.settle();
