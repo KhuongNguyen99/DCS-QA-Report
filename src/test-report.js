@@ -1,9 +1,10 @@
+import { valveTracks, feedbackTriggers, electricalTicks } from "./valve-timing.js";
 import { valveRows, isValvePositioner, isNotApplicable, applicableChannel, CURRENT_BAND } from "./valve-summary.js";
 import { jsPDF } from "jspdf";
 import { revisionNumber } from "./domain.js";
 import { assertValveReports } from "./valve-edits.js";
 import { reportDate, drawCover, drawReportFooter, fitImageInBox, loadReportLogo, printableText, reportSignatories } from "./report.js";
-import { buildTestChart, formatSourceTime, formatTestValue, isTestTimeRange, isDigitalOutputChannel, isEventExcluded } from "./test-chart.js";
+import { buildTestChart, formatSourceTime, isTestTimeRange, isDigitalOutputChannel, isEventExcluded } from "./test-chart.js";
 import { isGraphOrder, orderDeviceGraphs } from "./test-graph-order.js";
 import { assertGraphTools, getDeviceDisplayName, runGraphEntries, resolveGraphMeasurement } from "./test-graph-tools.js";
 import { buildAnnotatedTestChart, deviceCalculationTimeRange, formatGraphMeasurementResult } from "./test-graph-annotations.js";
@@ -175,71 +176,6 @@ async function reportFont(file) {
   for (let start = 0; start < bytes.length; start += 32768)
     binary += String.fromCharCode(...bytes.subarray(start, start + 32768));
   return btoa(binary);
-}
-
-// Keep the full plotted range, with evenly spaced, readable electrical units.
-// A boundary between graduations still gets a grid line but no extra label.
-function electricalTicks({ unit, domain: { min, max }, plot, yTicks }) {
-  let step;
-  if (/^mA$/i.test(unit) && min === 0 && max === 25) step = 5;
-  else if (/^m?V$/i.test(unit) && min <= 0 && max > 0) {
-    const target = (max - min) / 5;
-    const scale = 10 ** Math.floor(Math.log10(target));
-    step = [1, 2, 5, 10].map(n => n * scale).find(n => n >= target);
-  }
-  if (!step) return yTicks;
-  const ticks = [];
-  for (let i = Math.ceil(min / step); i <= Math.floor(max / step); i++) {
-    const value = i * step;
-    const y = plot.top + (max - value) / (max - min) * plot.height;
-    ticks.push({ y, label: formatTestValue(value) });
-  }
-  for (const edge of [plot.top, plot.top + plot.height])
-    if (!ticks.some(tick => Math.abs(tick.y - edge) < 0.5)) ticks.push({ y: edge });
-  return ticks;
-}
-
-// Resolve the individual signals from the original valve tags, even when
-// the inspector has renamed or rearranged graphs in the browser.
-function valveTracks(charts) {
-  const tag = value => String(value || "").trim().toUpperCase().replaceAll("_", "-");
-  const valve = tag(charts[0]?.deviceName);
-  if (!/^V-\d/.test(valve)) return [];
-  const signals = new Map();
-  for (const chart of charts) {
-    for (const signal of [chart.series.name, chart.symbolicName].map(tag)) {
-      if (signal !== valve && !signal.startsWith(valve + "-")) continue;
-      const role = signal === valve ? "CMD" : signal.slice(valve.length + 1);
-      if (!/^(?:CMD|FB|POS|(?:CLOSE|OPEN)(?:-FB)?)$/.test(role)) continue;
-      if (!signals.has(role)) signals.set(role, chart);
-      break;
-    }
-  }
-  const dual = ["CLOSE", "OPEN"].every(side => signals.has(side) || signals.has(side + "-FB"));
-  if (!dual && !(signals.has("FB") && signals.has("POS"))) return [];
-  const order = dual ? ["CLOSE", "CLOSE-FB", "OPEN", "OPEN-FB", "POS"] : ["CMD", "FB", "POS"];
-  return order.filter(role => signals.has(role)).map(role => ({ role, chart: signals.get(role) }));
-}
-
-// Match the resolved start to a visible feedback point by identity. This
-// respects falling edges, selected points, exclusions and bounded triggers.
-// Never move an off-screen trigger to the edge of a cropped diagram.
-function feedbackTriggers(tracks) {
-  const triggers = new Map();
-  const matches = (track, ref) => track.chart.deviceId === ref.deviceId && track.chart.graphKey === ref.graphKey;
-  for (const { role, measurements } of tracks) {
-    for (const { result } of measurements) {
-      const { start, end } = result;
-      if (result.status !== "resolved") continue;
-      if (role !== "POS" && !tracks.some(track => track.role === "POS" && matches(track, end))) continue;
-      const source = tracks.find(track => track.role.endsWith("FB") && matches(track, start));
-      const point = source?.geometry.points.find(p => p.pointIndex === start.pointIndex && p.timeMs === start.timeMs);
-      if (!point) continue;
-      if (!triggers.has(point.x)) triggers.set(point.x, new Set());
-      triggers.get(point.x).add(source.top + point.y);
-    }
-  }
-  return triggers;
 }
 
 /** A paginated writer: table rows and long notes may continue onto new pages. */
@@ -446,15 +382,15 @@ function reportWriter(doc, y) {
     const labelWidth = 132, left = PAGE.margin + labelWidth, gap = 13;
     const padding = { left: 46, right: 23, top: 0, bottom: 0 };
     const dense = signals.length > 3;
-    const tracks = signals.map(({ chart, role }) => {
+    const tracks = signals.map(({ chart, role, title, source }) => {
       const labels = [];
       function add(text, size, bold = false) {
         textStyle(doc, size, bold);
         for (const line of paragraphLines(doc, text, labelWidth - 6))
           labels.push({ line, size, bold, height: size + 3 });
       }
-      add(chart.name, 10, true);
-      if (chart.series.name && chart.name !== chart.series.name) add("Tag: " + chart.series.name, 7.5);
+      add(title, 10, true);
+      if (source) add("Tag: " + source, 7.5);
       add(chart.description, 8);
       add(chart.location, 7.5);
       const labelHeight = labels.reduce((sum, item) => sum + item.height, 0);

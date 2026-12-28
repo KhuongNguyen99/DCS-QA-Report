@@ -1,3 +1,4 @@
+import { withValve3511 } from "./fixtures/valve-3511.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -2318,6 +2319,22 @@ test("legacy operation labels export in the combined table without reclassifying
     assert.equal(summary.match(/NC - Spring load \*/g).length, 2);
     assert.match(summary, /V-3501-Y-POS NO - Spring load \*/);
     assert.doesNotMatch(summary, /(?:NO|NC) - dual|mismatch|Opens on FB rise|Dual solenoid/);
+    assert.deepEqual(state, before);
+  });
+});
+
+test("V-3511 spaced CLOSE tags and feedback aliases use all five timing tracks", async () => {
+  await withFonts(async () => {
+    const state = closedState();
+    withValve3511(state.testRuns[0]);
+    const before = structuredClone(state);
+    const pdf = await pdfContent(await createTestReportPdf({ state }));
+    const { page, rows, guides } = readDiagram(pdf, "V-3511");
+    assert.equal(rows.length, 5);
+    assert.equal(guides.length, 2);
+    assert.match(page, /V-3511-CLOSE\n/);
+    assert.match(page, /Open Time: 13 s/);
+    assert.match(page, /Close Time: 14 s/);
     assert.deepEqual(state, before);
   });
 });

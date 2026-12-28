@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { ContinuationImport, ContinuationHistory } from "./ContinuationImport.jsx";
 import Icon from "./Icons.jsx";
 import ValveTables from "./ValveTables.jsx";
+import { applicableChannel, isValve } from "./valve-summary.js";
+import { valveTracks, feedbackTriggers, electricalTicks } from "./valve-timing.js";
 import { assertValveReports, VALVE_FIELDS } from "./valve-edits.js";
 import { revisionNumber } from "./domain.js";
 import PhotoGallery from "./PhotoGallery.jsx";
 import { parsePronetaFiles } from "./proneta-parser.js";
 import { importNoteClarification } from "./proneta-notes.js";
-import { DEFAULT_TEST_SOFTWARE, importLabel, runLabel, softwareLabel } from "./test-report-labels.js";
+import { DEFAULT_TEST_SOFTWARE, importLabel, pdfRunLabels, runLabel, softwareLabel } from "./test-report-labels.js";
 import { isTestTimeRange, formatSourceTime, formatTestValue, isDigitalOutputChannel, isEventExcluded } from "./test-chart.js";
 import { buildAnnotatedTestChart, deviceCalculationTimeRange } from "./test-graph-annotations.js";
 import { testCommentDraftScope, readTestCommentDrafts, writeTestCommentDraft, removeTestCommentDraft } from "./test-comment-drafts.js";
@@ -243,13 +245,13 @@ function calculationDescription(annotation) {
   return `${annotation.label}${interval}${crop ? `, ${crop}` : ""}`;
 }
 
-function GraphCalculationAnnotations({ chart }) {
+function GraphCalculationAnnotations({ chart, triggers }) {
   const segment = (line, className, key) => <line key={key} className={className}
     x1={line.from.x} y1={line.from.y} x2={line.to.x} y2={line.to.y}
     strokeDashoffset={className === "test-calculation-guide" ? line.from.y % 8 : undefined} />;
   return <g className="test-calculation-annotations" pointerEvents="none">
     {chart.annotations.flatMap(annotation => annotation.guides.map((line, index) =>
-      segment(line, "test-calculation-guide", `${annotation.id}:guide:${index}`)))}
+      !triggers?.has(line.from.x) && segment(line, "test-calculation-guide", `${annotation.id}:guide:${index}`)))}
     {chart.annotations.map(annotation => <g key={annotation.id} className="test-calculation-annotation"
       data-calculation-id={annotation.id} data-status={annotation.status}
       data-clipped-start={annotation.clippedStart || undefined} data-clipped-end={annotation.clippedEnd || undefined}
@@ -265,6 +267,138 @@ function GraphCalculationAnnotations({ chart }) {
         x={line.x} y={line.y} textAnchor="middle" style={{ fontSize: chart.annotationLayout.fontSize }}>{line.text}</text>)}
     </g>)}
   </g>;
+}
+
+function ChartTraces({ chart, series, canPick, picker, pick, timing = false, showTime = true }) {
+  const { plot } = chart;
+  return <>
+    {(timing ? electricalTicks(chart) : chart.yTicks).map((tick, index) => <g key={`y-${index}`}>
+      <line x1={plot.left} y1={tick.y} x2={plot.left + plot.width} y2={tick.y} className="test-gridline" />
+      <text x={plot.left - 8} y={tick.y + 4} textAnchor="end">{tick.label}</text>
+    </g>)}
+    {chart.xTicks.map((tick, index) => <g key={`x-${index}`} className="test-x-tick">
+      <line x1={tick.x} y1={plot.top} x2={tick.x} y2={plot.top + plot.height} className="test-gridline" />
+      {showTime && <text x={tick.x} y={plot.top + plot.height + 21} textAnchor="middle">{tick.label}</text>}
+      {showTime && tick.dateLabel && <text x={tick.x} y={plot.top + plot.height + 37} textAnchor="middle">{tick.dateLabel}</text>}
+    </g>)}
+    {!timing && <GraphCalculationAnnotations chart={chart} />}
+    {chart.connections.map((segment, index) => <line key={`trace-${index}`}
+      x1={segment.from.x} y1={segment.from.y} x2={segment.to.x} y2={segment.to.y} className="test-trace" />)}
+    {chart.curves.map((curve, index) => <path key={`curve-${index}`} className="test-trace test-smooth-trace"
+      d={`M ${curve.from.x} ${curve.from.y} C ${curve.control1.x} ${curve.control1.y} ${curve.control2.x} ${curve.control2.y} ${curve.to.x} ${curve.to.y}`} />)}
+    {chart.leading && <line x1={chart.leading.from.x} y1={chart.leading.from.y}
+      x2={chart.leading.to.x} y2={chart.leading.to.y} className="test-held-value test-initial-state">
+      <title>{chart.initialLabel} before the first recorded change</title>
+    </line>}
+    {chart.extension && <line x1={chart.extension.from.x} y1={chart.extension.from.y}
+      x2={chart.extension.to.x} y2={chart.extension.to.y} className="test-held-value">
+      <title>Last recorded value held to the end of the graph</title>
+    </line>}
+    {chart.points.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={canPick ? 7 : timing ? 2.4 : 3}
+      className={`test-observation${canPick ? " is-pickable" : ""}`} data-point-index={point.pointIndex}
+      role={canPick ? "button" : undefined} tabIndex={canPick ? 0 : undefined}
+      aria-label={canPick ? `Choose ${picker.field}: ${formatSourceTime(point.timeMs, true, true)}, ${formatTestValue(point.value)} ${chart.unit}, source row ${point.sourceRow ?? point.pointIndex + 1}` : undefined}
+      onClick={canPick ? () => pick(point) : undefined} onKeyDown={event => {
+        if (canPick && ["Enter", " "].includes(event.key)) { event.preventDefault(); pick(point); }
+      }}>
+      <title>{formatSourceTime(point.timeMs, true)}: {formatTestValue(point.value)} {series.unit} · source row {point.sourceRow}</title>
+    </circle>)}
+    {chart.invalidPoints.filter(point => point.x !== null).map((point, index) =>
+      <path key={`invalid-${index}`} d={`M${point.x - 4} ${plot.top + plot.height - 4}l8 8m-8 0l8 -8`} className="test-invalid-observation">
+        <title>{point.time}: invalid reading {point.rawValue}</title>
+      </path>)}
+  </>;
+}
+
+function buildValveDiagram(run, device, entries, timeRange, deviceTimeRange) {
+  if (!isValve(device)) return null;
+  const signals = valveTracks(entries.filter(entry => applicableChannel(entry.channel)).map(entry => ({
+    series: entry.series, channel: entry.channel, symbolicName: entry.channel.symbolicName,
+    deviceName: device.name, deviceId: device.id, graphKey: entry.key, name: entry.displayName,
+  })));
+  if (!signals.length) return null;
+  const labels = pdfRunLabels(run, 1);
+  const stations = new Map((run.stations || []).map((station, i) => [station.id, labels.station(station.name, i)]));
+  const width = 860, gap = 21;
+  let top = 12;
+  const rows = signals.map(signal => {
+    const { chart, role } = signal;
+    const settings = getGraphSettings(run.graphTools, device.id, chart.graphKey);
+    const measurements = (settings.measurements || []).map(measurement => ({
+      measurement, result: resolveGraphMeasurement(run, measurement),
+    }));
+    const height = role === "POS" ? 145 : signals.length > 3 ? 64 : 91;
+    const geometry = buildAnnotatedTestChart(chart.series, run.clock, {
+      width, height, padding: { left: 215, right: 42, top: 0, bottom: 0 },
+      tickCount: 7, style: settings.style || "auto", measurements, timeRange, deviceTimeRange,
+      showInitialState: isDigitalOutputChannel(chart.channel),
+    });
+    const row = { ...signal, geometry, top, measurements, station: stations.get(chart.channel.stationId) };
+    top += geometry.height + gap;
+    return row;
+  });
+  const bottom = top - gap;
+  const height = bottom + (rows[0].geometry.xTicks.some(tick => tick.dateLabel) ? 49 : 35);
+  return { width, height, bottom, rows, triggers: feedbackTriggers(rows) };
+}
+
+function ValveDiagram({ diagram, name, clock }) {
+  const { width, height, bottom, rows, triggers } = diagram;
+  const { startMs, endMs } = rows[0].geometry.domain;
+  return <figure className="valve-timing">
+    <figcaption><strong>Valve timing diagram</strong>
+      {triggers.size > 0 && <span><i aria-hidden="true" />Feedback trigger</span>}
+    </figcaption>
+    <div className="test-chart-scroll" tabIndex={0} role="region" aria-label={name + " timing diagram"}>
+      <svg viewBox={`0 0 ${width} ${height}`} role="group" data-time-start={startMs} data-time-end={endMs}
+        aria-label={name + " signals, " + describeTime({ ...clock, startMs, endMs })}>
+        {rows.map(({ chart, title, source, geometry, top, role, station }) => {
+          const { channel } = chart;
+          const middle = geometry.plot.top + geometry.plot.height / 2;
+          const number = String(channel.sourceChannel ?? channel.channel ?? "—").replace(/^channel\s+/i, "");
+          const location = [station, "Slot " + (channel.slot ?? "—"), "Ch " + number].filter(Boolean).join(" · ");
+          return <g key={chart.graphKey} transform={`translate(0 ${top})`} data-signal={role}
+            role="img" aria-label={title + ", " + geometry.unit + ", " + location}>
+            <title>{source ? title + " · " + source : title}</title>
+            <text x="14" y={middle - 9} className="valve-signal-name">{title.length > 19 ? title.slice(0, 18) + "…" : title}</text>
+            <text x="14" y={middle + 8}>{role === "POS" ? "Positioner current" : role.endsWith("FB") ? "Feedback voltage" : "Valve command"} ({geometry.unit})</text>
+            <text x="14" y={middle + 24}>{location.length > 25 ? location.slice(0, 24) + "…" : location}</text>
+            <ChartTraces chart={geometry} series={chart.series} timing showTime={geometry === rows.at(-1).geometry} />
+          </g>;
+        })}
+        <g className="valve-trigger-markers" pointerEvents="none">
+          {[...triggers].map(([x, markers]) => <g key={x}>
+            <line className="valve-trigger" x1={x} x2={x} y1={7} y2={bottom + 5} />
+            {[...markers].map(y => <circle key={y} cx={x} cy={y} r="4" />)}
+          </g>)}
+        </g>
+        {rows.map(({ chart, geometry, top }) => <g key={chart.graphKey} transform={`translate(0 ${top})`}>
+          <GraphCalculationAnnotations chart={geometry} triggers={triggers} />
+        </g>)}
+      </svg>
+    </div>
+  </figure>;
+}
+
+function DeviceGraphs({ run, device, entries, timeRange, deviceTimeRange, children }) {
+  const diagram = useMemo(() => {
+    try { return buildValveDiagram(run, device, entries, timeRange, deviceTimeRange); }
+    catch (error) { return { error }; }
+  }, [run, device, entries, timeRange, deviceTimeRange]);
+  if (!diagram) return children;
+  if (diagram.error) return <>
+    <p className="field-error">Could not draw the timing diagram. {diagram.error.message}</p>
+    {children}
+  </>;
+  const review = diagram.rows.length !== entries.length ||
+    device.channels.some(channel => channel.status === "Failed" || channel.comment || !channel.series?.length);
+  return <>
+    <ValveDiagram diagram={diagram} name={getDeviceDisplayName(device, run.graphTools)} clock={run.clock} />
+    <details key={device.id} className="valve-signal-details" open={review}>
+      <summary>Individual graphs, tools and recorded events</summary>
+      {children}
+    </details>
+  </>;
 }
 
 export function TestSeriesChart({ series, clock, timeRange = null, deviceTimeRange = null, onExclusionChange, editsDisabled = false, showInitialState = false,
@@ -287,7 +421,6 @@ export function TestSeriesChart({ series, clock, timeRange = null, deviceTimeRan
   let chart;
   try { chart = buildAnnotatedTestChart(series, clock, { measurements, timeRange, deviceTimeRange, showInitialState, style: settings.style || "auto" }); }
   catch (e) { return <p className="field-error">{e.message}</p>; }
-  const { plot } = chart;
   const entries = series.points.map((point, index) => ({ point, index }));
   const retained = entries.filter(({ index }) => !isEventExcluded(series, index));
   const removed = entries.filter(({ index }) => isEventExcluded(series, index));
@@ -307,41 +440,7 @@ export function TestSeriesChart({ series, clock, timeRange = null, deviceTimeRan
         <svg viewBox={`0 0 ${chart.width} ${chart.height}`} role={canPick ? "group" : "img"}
           aria-label={`${displayName}: ${chart.observedCount} recorded values, ${describeTime(graphClock)}${chart.initialLabel ? `, ${chart.initialLabel}` : ""}${calculationSummary ? `. Calculations: ${calculationSummary}` : ""}`}
           data-time-start={chart.domain.startMs} data-time-end={chart.domain.endMs}>
-          {chart.yTicks.map((tick, index) => <g key={`y-${index}`}>
-            <line x1={plot.left} y1={tick.y} x2={plot.left + plot.width} y2={tick.y} className="test-gridline" />
-            <text x={plot.left - 8} y={tick.y + 4} textAnchor="end">{tick.label}</text>
-          </g>)}
-          {chart.xTicks.map((tick, index) => <g key={`x-${index}`} className="test-x-tick">
-            <line x1={tick.x} y1={plot.top} x2={tick.x} y2={plot.top + plot.height} className="test-gridline" />
-            <text x={tick.x} y={plot.top + plot.height + 21} textAnchor="middle">{tick.label}</text>
-            {tick.dateLabel && <text x={tick.x} y={plot.top + plot.height + 37} textAnchor="middle">{tick.dateLabel}</text>}
-          </g>)}
-          <GraphCalculationAnnotations chart={chart} />
-          {chart.connections.map((segment, index) => <line key={`trace-${index}`}
-            x1={segment.from.x} y1={segment.from.y} x2={segment.to.x} y2={segment.to.y} className="test-trace" />)}
-          {chart.curves.map((curve, index) => <path key={`curve-${index}`} className="test-trace test-smooth-trace"
-            d={`M ${curve.from.x} ${curve.from.y} C ${curve.control1.x} ${curve.control1.y} ${curve.control2.x} ${curve.control2.y} ${curve.to.x} ${curve.to.y}`} />)}
-          {chart.leading && <line x1={chart.leading.from.x} y1={chart.leading.from.y}
-            x2={chart.leading.to.x} y2={chart.leading.to.y} className="test-held-value test-initial-state">
-            <title>{chart.initialLabel} before the first recorded change</title>
-          </line>}
-          {chart.extension && <line x1={chart.extension.from.x} y1={chart.extension.from.y}
-            x2={chart.extension.to.x} y2={chart.extension.to.y} className="test-held-value">
-            <title>Last recorded value held to the end of the graph</title>
-          </line>}
-          {chart.points.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={canPick ? 7 : 3}
-            className={`test-observation${canPick ? " is-pickable" : ""}`} data-point-index={point.pointIndex}
-            role={canPick ? "button" : undefined} tabIndex={canPick ? 0 : undefined}
-            aria-label={canPick ? `Choose ${picker.field}: ${formatSourceTime(point.timeMs, true, true)}, ${formatTestValue(point.value)} ${chart.unit}, source row ${point.sourceRow ?? point.pointIndex + 1}` : undefined}
-            onClick={() => pick(point)} onKeyDown={event => {
-              if (canPick && ["Enter", " "].includes(event.key)) { event.preventDefault(); pick(point); }
-            }}>
-            <title>{formatSourceTime(point.timeMs, true)}: {formatTestValue(point.value)} {series.unit} · source row {point.sourceRow}</title>
-          </circle>)}
-          {chart.invalidPoints.filter(point => point.x !== null).map((point, index) =>
-            <path key={`invalid-${index}`} d={`M${point.x - 4} ${plot.top + plot.height - 4}l8 8m-8 0l8 -8`} className="test-invalid-observation">
-              <title>{point.time}: invalid reading {point.rawValue}</title>
-            </path>)}
+          <ChartTraces chart={chart} series={series} canPick={canPick} picker={picker} pick={pick} />
         </svg>
       </div>
       <p>{chart.initialLabel && <>{chart.initialLabel}. </>}{chart.manualTimeRange ? `${chart.visibleObservedCount} of ${chart.observedCount}` : chart.observedCount} recorded change values{chart.manualTimeRange && " shown"}{chart.invalidCount ? ` · ${chart.invalidCount} invalid readings` : ""}{chart.excludedCount ? ` · ${chart.excludedCount} removed events` : ""}. {chart.interpolation === "step" ? series.kind === "digital" ? "Steps connect recorded states" : "Steps hold each recorded value until the next reading" : chart.interpolation === "smooth" ? "Smooth curves connect recorded readings" : "Lines connect recorded readings"}; the dashed tail holds the last value to the graph end. {chart.manualTimeRange ? "The manual device time range applies; readings outside it remain in the recorded events." : "All graphs for this device share the same automatic time axis."}{clock.basis === "absolute" && " Times are UTC."}</p>
@@ -493,6 +592,7 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
           </details>
           <DeviceTimeAxis key={sliderKey} clock={sliderClock} timeRange={chosenRange.range}
             onChange={changeTimeRange} warning={chosenRange.error} />
+          <DeviceGraphs run={run} device={device} entries={orderedGraphs} timeRange={chosenRange.range} deviceTimeRange={automaticRange}>
           {orderedGraphs.length > 1 && <DeviceGraphOrder key={orderViewKey} entries={orderedGraphs}
             onChange={changeGraphOrder} warning={chosenOrder.error} disabled={graphEditorDirty} />}
           {graphGroups.map(group => {
@@ -527,6 +627,7 @@ export function TestRunDetail({ run, runId = run.id, onCommentChange, commentsDi
               {module?.parameters?.length > 0 && <Parameters parameters={module.parameters} title="Shared module parameters" />}
             </section>;
           })}
+          </DeviceGraphs>
           <TestComment title="Device comment" label={`Device comment for ${displayDeviceName}`} value={device.comment} editing={editingComments}
             disabled={commentsDisabled} onChange={onCommentChange && (value => onCommentChange(device.id, value))} />
         </> : <p className="test-muted">No named device results to display.</p>}

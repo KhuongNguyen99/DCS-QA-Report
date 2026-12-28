@@ -153,6 +153,21 @@
 .test-calculation-marker { stroke: #405b80; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
 .test-calculation-label-background { fill: #fff; }
 .test-chart svg .test-calculation-label { fill: #334c6c; font-weight: 600; }
+.valve-timing { margin: 16px 0 10px; background: white; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.valve-timing figcaption { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 14px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.valve-timing figcaption span { display: flex; align-items: center; gap: 8px; color: #a64609; font-size: 12px; font-weight: 600; }
+.valve-timing figcaption i { width: 34px; height: 0; position: relative; border-top: 2px dashed; }
+.valve-timing figcaption i::before { content: ""; position: absolute; left: 12px; top: -6px; width: 6px; height: 6px; border: 2px solid; border-radius: 50%; background: white; }
+.valve-timing svg { min-width: 760px; max-width: 1140px; margin: 6px auto; }
+.valve-timing svg text { fill: #536574; font: 12px "QC Sans", sans-serif; }
+.valve-timing svg .valve-signal-name { fill: #1e2b36; font-size: 14px; font-weight: 700; }
+.valve-timing svg .test-calculation-label { fill: #1e2b36; font-weight: 700; }
+.valve-timing .test-trace, .valve-timing .test-held-value { stroke: #186ca1; stroke-width: 1.8; }
+.valve-timing .test-observation { fill: #186ca1; }
+.valve-trigger { stroke: #b44e0d; stroke-width: 1.6; stroke-dasharray: 6 4; }
+.valve-trigger-markers circle { stroke: #b44e0d; stroke-width: 2.2; fill: white; }
+.valve-signal-details { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 7px; }
+.valve-signal-details > summary { font-size: 13px; font-weight: 600; color: var(--green); cursor: pointer; }
 .test-gridline { stroke: #e2e7df; stroke-width: 1; }
 .test-trace,
 .test-held-value { stroke: #39724e; stroke-width: 1.5; fill: none; }

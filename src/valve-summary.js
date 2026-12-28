@@ -6,7 +6,9 @@ import { formatSourceTime } from "./test-chart.js";
 // This is a display-only review band, not a pass/fail specification.
 export const CURRENT_BAND = 0.20;
 const near = (value, target) => Math.abs(value - target) <= CURRENT_BAND + 1e-9;
-const tagOf = value => String(value || "").toUpperCase().replace(/\s/g, "").replace(/_/g, "-");
+// The parser groups tags without spaces. Apply the same convention to
+// imported channel names when matching charts and calculation endpoints.
+export const valveTag = value => String(value || "").toUpperCase().replace(/[\s\u200b]/g, "").replace(/[_‐‑–−]/g, "-");
 const missing = "-";
 const time = ms => ms < 1000 ? "<1 s" : (ms / 1000) + " s";
 const current = value => value.toFixed(2) + " mA";
@@ -19,11 +21,11 @@ export function applicableChannel({ symbolicName, status, rawStatus }) {
   return ![symbolicName, status, rawStatus].some(isNotApplicable);
 }
 
-export const isValve = device => /^V-\d/.test(tagOf(device.name));
+export const isValve = device => /^V-\d/.test(valveTag(device.name));
 
 export function isValvePositioner(device, series) {
   return series.kind === "analog" && series.unit?.trim().toLowerCase() === "ma"
-    && tagOf(series.name) === tagOf(device.name) + "-POS";
+    && valveTag(series.name) === valveTag(device.name) + "-POS";
 }
 
 function calibrationRange(positions, notes) {
@@ -48,7 +50,7 @@ function calibrationRange(positions, notes) {
 export function valveRows(devices, chartsByDevice) {
   const rows = [];
   for (const device of devices) {
-    const tag = tagOf(device.name);
+    const tag = valveTag(device.name);
     if (!isValve(device)) continue;
     const edits = device.valveReport || {};
     const operation = defaultValveOperation(tag);
@@ -80,10 +82,10 @@ export function valveRows(devices, chartsByDevice) {
       const { start, end } = result;
       const rise = selected.dual || open !== selected.normallyOpen;
       const expectedTag = tag + (selected.dual ? "-" + label.toUpperCase() : "") + "-FB";
-      if (start.deviceId !== device.id || tagOf(start.sourceGraphName) !== expectedTag ||
+      if (start.deviceId !== device.id || valveTag(start.sourceGraphName) !== expectedTag ||
           start.sourceUnit?.toLowerCase() !== "v" || !(rise ? start.value > 0.25 : start.value < 0.2))
         timing.push(label + " feedback mismatch.");
-      const valid = positions.length === 1 && end.deviceId === device.id && tagOf(end.sourceGraphName) === tag + "-POS" &&
+      const valid = positions.length === 1 && end.deviceId === device.id && valveTag(end.sourceGraphName) === tag + "-POS" &&
         end.sourceUnit?.toLowerCase() === "ma" && Number.isFinite(end.value);
       if (!valid) timing.push(label + " positioner endpoint missing.");
       else if (!near(end.value, open ? 20 : 4)) timing.push(label + " endpoint outside band.");

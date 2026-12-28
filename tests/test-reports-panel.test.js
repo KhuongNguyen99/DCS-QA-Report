@@ -1,3 +1,4 @@
+import { withValve3511 } from "./fixtures/valve-3511.js";
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -2440,4 +2441,37 @@ test("the single summary keeps legacy dual-solenoid drafts and restores the corr
   assert.deepEqual(structuredClone(r.window.calls[0].payload.devices[0].valveReport),
     { travelNote: "Timer verified.", calibrationNote: "Check complete." });
   await r.settle();
+});
+
+test("V-3511 uses one timing diagram with aligned feedback triggers, editable signals and a shared crop", async t => {
+  const run = withValve3511(savedRun()), before = structuredClone(run);
+  const h = await setup(t, { runs: [run] });
+  const diagram = () => h.query(".valve-timing");
+  const triggers = () => Array.from(diagram().querySelectorAll(".valve-trigger"));
+  const rows = Array.from(diagram().querySelectorAll("[data-signal]"));
+  assert.deepEqual(rows.map(row => row.dataset.signal), ["CLOSE", "CLOSE-FB", "OPEN", "OPEN-FB", "POS"]);
+  assert.equal(rows[0].querySelector(".valve-signal-name").textContent, "V-3511-CLOSE");
+  assert.equal(diagram().querySelectorAll(".test-x-tick text").length, 7);
+  assert.equal(triggers().length, 2);
+  assert.match(diagram().textContent, /Open Time: 13 s/);
+  assert.match(diagram().textContent, /Close Time: 14 s/);
+  for (const [index, fb] of [rows[3], rows[1]].entries()) {
+    const line = triggers().sort((a,b) => Number(a.getAttribute("x1")) - Number(b.getAttribute("x1")))[index];
+    const x = line.getAttribute("x1");
+    assert.equal(x, line.getAttribute("x2"));
+    assert.equal(x, fb.querySelector(".test-observation").getAttribute("cx"));
+    assert.equal(x, diagram().querySelectorAll(".test-calculation-arrow")[index].getAttribute("x1"));
+  }
+  await applyRange(h, 5000, 40000);
+  assert.equal(triggers().length, 1);
+  assert.match(diagram().textContent, /Open Time: 13 s/);
+  await h.click(h.button("Reset to auto"));
+  assert.equal(triggers().length, 2);
+  const details = h.query(".valve-signal-details");
+  await h.click(details.querySelector("summary"));
+  assert.ok(details.open);
+  assert.equal(details.querySelectorAll(".test-chart").length, 5);
+  assert.ok(details.querySelector(".test-graph-tools-editor"));
+  assert.ok(details.querySelector(".test-events"));
+  assert.deepEqual(run, before);
 });
