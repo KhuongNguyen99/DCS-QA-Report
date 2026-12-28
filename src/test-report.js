@@ -15,7 +15,7 @@ import { importLabel, pdfRunLabels, softwareLabel } from "./test-report-labels.j
 const PAGE = { width: 792, height: 612, margin: 43.2, bottom: 548 };
 const WIDTH = PAGE.width - PAGE.margin * 2;
 const COLOR = {
-  ink: [30, 43, 54], muted: [83, 101, 116], line: [213, 222, 229],
+  trigger: [180, 78, 13], ink: [30, 43, 54], muted: [83, 101, 116], line: [213, 222, 229],
   fill: [242, 246, 248], blue: [24, 108, 161], green: [31, 105, 57], red: [170, 49, 43],
 };
 const RESULT_LABELS = new Set(["Passed", "Failed", "Not tested", "Not applicable"]);
@@ -199,36 +199,47 @@ function electricalTicks({ unit, domain: { min, max }, plot, yTicks }) {
   return ticks;
 }
 
-// Read the original tags, so aliases and browser ordering cannot separate
-// a dual solenoid from its feedback. Keep any additional signals in order.
-function chartRows(charts) {
-  const rows = [];
-  const signals = new Map();
+// Resolve the individual signals from the original valve tags, even when
+// the inspector has renamed or rearranged graphs in the browser.
+function valveTracks(charts) {
   const tag = value => String(value || "").trim().toUpperCase().replaceAll("_", "-");
+  const valve = tag(charts[0]?.deviceName);
+  if (!/^V-\d/.test(valve)) return [];
+  const signals = new Map();
   for (const chart of charts) {
-    const prefix = tag(chart.deviceName) + "-";
-    for (const name of [chart.series.name, chart.symbolicName]) {
-      const signal = tag(name);
-      if (!signal.startsWith(prefix)) continue;
-      const suffix = signal.slice(prefix.length);
-      if (!/^(?:(?:OPEN|CLOSE)(?:-FB)?|POS)$/.test(suffix)) continue;
-      if (!signals.has(suffix)) signals.set(suffix, chart);
+    for (const signal of [chart.series.name, chart.symbolicName].map(tag)) {
+      if (signal !== valve && !signal.startsWith(valve + "-")) continue;
+      const role = signal === valve ? "CMD" : signal.slice(valve.length + 1);
+      if (!/^(?:CMD|FB|POS|(?:CLOSE|OPEN)(?:-FB)?)$/.test(role)) continue;
+      if (!signals.has(role)) signals.set(role, chart);
       break;
     }
   }
-  if (["CLOSE", "OPEN"].every(side => signals.has(side) || signals.has(side + "-FB"))) {
-    for (const side of ["CLOSE", "OPEN"]) {
-      const pair = [signals.get(side), signals.get(side + "-FB")].filter(Boolean);
-      rows.push({ charts: pair, columns: 2, layout: "pair" });
+  const dual = ["CLOSE", "OPEN"].every(side => signals.has(side) || signals.has(side + "-FB"));
+  if (!dual && !(signals.has("FB") && signals.has("POS"))) return [];
+  const order = dual ? ["CLOSE", "CLOSE-FB", "OPEN", "OPEN-FB", "POS"] : ["CMD", "FB", "POS"];
+  return order.filter(role => signals.has(role)).map(role => ({ role, chart: signals.get(role) }));
+}
+
+// Match the resolved start to a visible feedback point by identity. This
+// respects falling edges, selected points, exclusions and bounded triggers.
+// Never move an off-screen trigger to the edge of a cropped diagram.
+function feedbackTriggers(tracks) {
+  const triggers = new Map();
+  const matches = (track, ref) => track.chart.deviceId === ref.deviceId && track.chart.graphKey === ref.graphKey;
+  for (const { role, measurements } of tracks) {
+    for (const { result } of measurements) {
+      const { start, end } = result;
+      if (result.status !== "resolved") continue;
+      if (role !== "POS" && !tracks.some(track => track.role === "POS" && matches(track, end))) continue;
+      const source = tracks.find(track => track.role.endsWith("FB") && matches(track, start));
+      const point = source?.geometry.points.find(p => p.pointIndex === start.pointIndex && p.timeMs === start.timeMs);
+      if (!point) continue;
+      if (!triggers.has(point.x)) triggers.set(point.x, new Set());
+      triggers.get(point.x).add(source.top + point.y);
     }
-    if (signals.has("POS")) rows.push({ charts: [signals.get("POS")], columns: 1, layout: "positioner" });
   }
-  const used = new Set(rows.flatMap(row => row.charts));
-  const other = charts.filter(chart => !used.has(chart));
-  const columns = other.length === 3 || other.length >= 5 ? 3 : other.length >= 2 ? 2 : 1;
-  for (let start = 0; start < other.length; start += columns)
-    rows.push({ charts: other.slice(start, start + columns), columns, layout: "standard" });
-  return rows;
+  return triggers;
 }
 
 /** A paginated writer: table rows and long notes may continue onto new pages. */
@@ -397,19 +408,16 @@ function reportWriter(doc, y) {
     }
     y += 12;
   }
-  function prepareChart(chart, clock, timeRange, deviceTimeRange, width, title, figure, layout) {
+  function prepareChart(chart, clock, timeRange, deviceTimeRange, width, title, figure) {
     const { series, name, style, description, location, showInitialState, measurements } = chart;
-    const paired = layout === "pair", positioner = layout === "positioner";
-    const compact = width < WIDTH || positioner;
+    const compact = width < WIDTH;
     const annotationFontSize = compact ? 7.5 : 8.5;
     const padding = compact ? { left: 49, right: 24, top: 8, bottom: 31 }
       : { left: 57, right: 25, top: 20, bottom: 45 };
-    const sameDate = Math.floor(clock.startMs / 86400000) === Math.floor(clock.endMs / 86400000);
-    if ((paired || positioner) && sameDate) padding.bottom = 22;
     textStyle(doc, annotationFontSize, true);
     const geometry = buildAnnotatedTestChart(series, clock, {
-      width, height: paired ? 72 : positioner ? 112 : compact ? 142 : 201, padding,
-      tickCount: width < 250 ? 3 : compact && !positioner ? 4 : 5,
+      width, height: compact ? 142 : 201, padding,
+      tickCount: width < 250 ? 3 : compact ? 4 : 5,
       timeRange, deviceTimeRange, showInitialState, style, measurements,
       annotationFontSize, annotationLineHeight: compact ? 10.5 : 12,
       measureAnnotationText: value => doc.getTextWidth(printableText(value)),
@@ -417,9 +425,8 @@ function reportWriter(doc, y) {
     const source = series.name && name !== series.name ? " | Tag: " + series.name : "";
     const separator = width < 250 ? "\n" : " ";
     const legend = "Figure " + figure + ". " + description + "." + separator + location + source;
-    const tight = paired || positioner;
-    const titleStyle = { size: 10, bold: true, gap: tight ? 1 : 3, lineHeight: tight ? 12 : 14.5 };
-    const legendStyle = { size: 8, color: COLOR.muted, gap: tight ? 7 : 10, lineHeight: 11 };
+    const titleStyle = { size: 10, bold: true, gap: 3, lineHeight: 14.5 };
+    const legendStyle = { size: 8, color: COLOR.muted, gap: 10, lineHeight: 11 };
     const heightFor = (value, style) => {
       textStyle(doc, style.size, style.bold);
       return paragraphLines(doc, value, width).length * style.lineHeight + style.gap;
@@ -435,26 +442,129 @@ function reportWriter(doc, y) {
       paragraph(legend, { ...legendStyle, left, width, align: "center" });
     } };
   }
+  function timingDiagram(signals, clock, timeRange, deviceTimeRange, capacity) {
+    const labelWidth = 132, left = PAGE.margin + labelWidth, gap = 13;
+    const padding = { left: 46, right: 23, top: 0, bottom: 0 };
+    const dense = signals.length > 3;
+    const tracks = signals.map(({ chart, role }) => {
+      const labels = [];
+      function add(text, size, bold = false) {
+        textStyle(doc, size, bold);
+        for (const line of paragraphLines(doc, text, labelWidth - 6))
+          labels.push({ line, size, bold, height: size + 3 });
+      }
+      add(chart.name, 10, true);
+      if (chart.series.name && chart.name !== chart.series.name) add("Tag: " + chart.series.name, 7.5);
+      add(chart.description, 8);
+      add(chart.location, 7.5);
+      const labelHeight = labels.reduce((sum, item) => sum + item.height, 0);
+      const height = Math.max(labelHeight, role === "POS" ? (dense ? 86 : 121) : (dense ? 40 : 72));
+      function plot(measurements) {
+        textStyle(doc, 8, true);
+        return buildAnnotatedTestChart(chart.series, clock, {
+          width: WIDTH - labelWidth, height, padding, tickCount: 7, timeRange, deviceTimeRange,
+          showInitialState: chart.showInitialState, style: chart.style, measurements,
+          annotationFontSize: 8, annotationLineHeight: 11,
+          measureAnnotationText: value => doc.getTextWidth(printableText(value)),
+        });
+      }
+      return { chart, role, labels, labelHeight, height, plot, geometry: plot(chart.measurements) };
+    });
+    const headingHeight = 24;
+    const axisHeight = tracks[0].geometry.xTicks.some(tick => tick.dateLabel) ? 37 : 28;
+    const fixed = headingHeight + axisHeight + (tracks.length - 1) * gap
+      + tracks.reduce((sum, track) => sum + track.height, 0);
+    // Repeat the whole time axis for long sets of calculations. Extremely
+    // long custom labels can still use the ordinary paginated graph writer.
+    if (fixed > capacity) return false;
+    const panels = [tracks.map(() => [])];
+    let used = fixed;
+    for (const [index, track] of tracks.entries()) {
+      for (const [i, annotation] of track.geometry.annotations.entries()) {
+        if (fixed + annotation.lane.height > capacity) return false;
+        if (used + annotation.lane.height > capacity) {
+          panels.push(tracks.map(() => []));
+          used = fixed;
+        }
+        panels.at(-1)[index].push(track.chart.measurements[i]);
+        used += annotation.lane.height;
+      }
+    }
+    const figure = ++figureNumber;
+    for (const [index, panel] of panels.entries()) {
+      let offset = headingHeight;
+      const rows = tracks.map((track, i) => {
+        const geometry = panels.length === 1 ? track.geometry : track.plot(panel[i]);
+        const top = offset;
+        offset += geometry.height + gap;
+        return { ...track, top, geometry, measurements: panel[i] };
+      });
+      const bottom = offset - gap;
+      ensure(bottom + axisHeight);
+      const triggers = feedbackTriggers(rows);
+      textStyle(doc, 10, true);
+      doc.text("Figure " + figure + ". Valve timing diagram" + (index ? " (continued)" : ""), PAGE.margin, y + 10);
+      for (const row of rows) {
+        const { geometry, top, labels, labelHeight } = row;
+        let labelY = y + top + geometry.plot.top + (geometry.plot.height - labelHeight) / 2;
+        for (const { line, size, bold, height } of labels) {
+          textStyle(doc, size, bold, bold ? COLOR.ink : COLOR.muted);
+          doc.text(line, PAGE.margin, labelY + size);
+          labelY += height;
+        }
+        drawChart(doc, geometry, left, y + top, true, { timing: true, showTime: row === rows.at(-1) });
+      }
+      // Draw through every track, then put the dimension arrows and their
+      // white-backed labels on top so a guide never obscures a duration.
+      if (triggers.size) {
+        const right = PAGE.width - PAGE.margin;
+        textStyle(doc, 8.5, true, COLOR.trigger);
+        const legend = "Feedback trigger";
+        doc.text(legend, right, y + 10, { align: "right" });
+        const key = right - doc.getTextWidth(legend) - 20;
+        doc.setDrawColor(...COLOR.trigger);
+        doc.setLineWidth(0.95);
+        doc.setLineDashPattern([4, 2.5], 0);
+        doc.line(key - 13, y + 7, key + 13, y + 7);
+        for (const x of triggers.keys())
+          doc.line(left + x, y + headingHeight - 3, left + x, y + bottom + 3);
+        doc.setLineDashPattern([], 0);
+        doc.setFillColor(255, 255, 255);
+        doc.setLineWidth(1.4);
+        doc.circle(key, y + 7, 2.5, "FD");
+        for (const [x, markers] of triggers)
+          for (const marker of markers) doc.circle(left + x, y + marker, 2.6, "FD");
+      }
+      for (const row of rows) drawAnnotations(row.geometry, left, y + row.top, triggers);
+      y += bottom + axisHeight;
+    }
+    return true;
+  }
   function chartGrid(charts, clock, timeRange, deviceTimeRange) {
     const gap = 18;
     textStyle(doc, 20, true);
     const pageTitleLines = doc.splitTextToSize(printableText(sectionTitle + " (continued)"), WIDTH).length;
     const capacity = PAGE.bottom - (55 + pageTitleLines * 24 + 4);
-    const rows = chartRows(charts);
-    for (const row of rows) {
-      const width = (WIDTH - gap * (row.columns - 1)) / row.columns;
+    const tracks = valveTracks(charts);
+    const timed = tracks.length && timingDiagram(tracks, clock, timeRange, deviceTimeRange, capacity)
+      ? tracks.map(track => track.chart) : [];
+    const other = charts.filter(chart => !timed.includes(chart));
+    const columns = other.length === 3 || other.length >= 5 ? 3 : other.length >= 2 ? 2 : 1;
+    const width = (WIDTH - gap * (columns - 1)) / columns;
+    for (let start = 0; start < other.length; start += columns) {
+      const row = other.slice(start, start + columns);
       const prepare = (chart, subset, figure, continued = false) => {
         const title = continued ? chart.name + " (continued)"
           : charts.length > 1 || chart.name !== sectionTitle ? chart.name : "";
-        return prepareChart({ ...chart, measurements: subset }, clock, timeRange, deviceTimeRange, width, title, figure, row.layout);
+        return prepareChart({ ...chart, measurements: subset }, clock, timeRange, deviceTimeRange, width, title, figure);
       };
       // Share a plot baseline even when only one chart has duration arrows.
       // Reserve the tallest caption before splitting long annotation sets.
       const firstFigure = figureNumber + 1;
-      figureNumber += row.charts.length;
-      const first = row.charts.map((chart, i) => prepare(chart, [], firstFigure + i));
+      figureNumber += row.length;
+      const first = row.map((chart, i) => prepare(chart, [], firstFigure + i));
       const below = Math.max(...first.map(item => item.below));
-      const panels = row.charts.map((chart, index) => {
+      const panels = row.map((chart, index) => {
         if (!chart.measurements?.length) return [first[index]];
         const figure = firstFigure + index;
         const parts = [];
@@ -483,9 +593,9 @@ function reportWriter(doc, y) {
         y = top + height;
       }
     }
-    return rows.flatMap(row => row.charts);
+    return [...timed, ...other];
   }
-  function drawChart(doc, geometry, left, originY, compact) {
+  function drawChart(doc, geometry, left, originY, compact, { timing = false, showTime = true } = {}) {
     const { plot, points, invalidPoints, xTicks, connections, curves = [], extension, leading } = geometry;
     const unit = printableText(geometry.unit).replace(/^deg([CF])$/, "\u00b0$1");
     textStyle(doc, compact ? 7.5 : 8.5, true, COLOR.muted);
@@ -501,6 +611,7 @@ function reportWriter(doc, y) {
     doc.setDrawColor(...COLOR.line);
     for (const tick of xTicks) {
       doc.line(left + tick.x, originY + plot.top, left + tick.x, originY + plot.top + plot.height);
+      if (!showTime) continue;
       doc.text(tick.label, left + tick.x, originY + plot.top + plot.height + (compact ? 15 : 19), { align: "center" });
       if (tick.dateLabel) doc.text(tick.dateLabel, left + tick.x, originY + plot.top + plot.height + (compact ? 24 : 29), { align: "center" });
     }
@@ -531,11 +642,15 @@ function reportWriter(doc, y) {
       doc.line(x - 1.8, markerY - 1.8, x + 1.8, markerY + 1.8);
       doc.line(x - 1.8, markerY + 1.8, x + 1.8, markerY - 1.8);
     }
+    if (!timing) drawAnnotations(geometry, left, originY);
+  }
+  function drawAnnotations(geometry, left, originY, triggers) {
     const annotations = geometry.annotations || [];
     doc.setDrawColor(...COLOR.ink);
     doc.setLineWidth(0.65);
     const segment = ({ from, to }) => doc.line(left + from.x, originY + from.y, left + to.x, originY + to.y);
     for (const annotation of annotations) for (const guide of annotation.guides) {
+      if (triggers?.has(guide.from.x)) continue;
       // Anchor every dash to chart coordinates. Coincident endpoints then
       // share the same gaps instead of overlapping into a solid guide.
       doc.setLineDashPattern([2, 2], guide.from.y % 4);
@@ -647,8 +762,8 @@ function figureDescription(series, channel, deviceName) {
   return channel.role ? `${measurement} for the ${channel.role.toLowerCase()}` : measurement;
 }
 
-function channelChart(series, channel, run, deviceName, { name = series.name || "Recorded signal", style = "auto", measurements = [] } = {}) {
-  return { series, name, style, measurements, deviceName, symbolicName: channel.symbolicName, description: figureDescription(series, channel, deviceName),
+function channelChart(series, channel, run, deviceName, { deviceId, graphKey, name = series.name || "Recorded signal", style = "auto", measurements = [] } = {}) {
+  return { series, name, style, measurements, deviceId, graphKey, deviceName, symbolicName: channel.symbolicName, description: figureDescription(series, channel, deviceName),
     location: `${stationName(run, channel.stationId)} | Slot ${channel.slot ?? "unspecified"} | ${channelLabel(channel)}`,
     showInitialState: isDigitalOutputChannel(channel) };
 }
@@ -893,7 +1008,7 @@ export async function createTestReportPdf({ state, runId = null, backend, previe
           const entry = graphSettings.get(sourceDevice).get(key);
           renderedGraphs.add(JSON.stringify([entry.deviceId, entry.graphKey]));
           return channelChart(series, channel, run, sourceDevice.name, {
-            name: entry.name, style: entry.settings.style || "auto",
+            deviceId: entry.deviceId, graphKey: key, name: entry.name, style: entry.settings.style || "auto",
             measurements: (entry.settings.measurements || []).map(measurement => ({
               measurement, result: resolveGraphMeasurement(sourceRun, measurement),
             })),

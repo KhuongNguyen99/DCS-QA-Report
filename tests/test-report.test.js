@@ -2040,7 +2040,35 @@ function reportValveState() {
   return state;
 }
 
-test("dual solenoids pair CLOSE then OPEN with feedback and center a larger POS graph without a repeated signal list", async () => {
+// Inspect the PDF's actual vector grid and dashed lines. Coordinates are
+// in PDF space, so higher rows have larger Y values.
+function readDiagram(pdf, tag) {
+  const index = pdf.pages.findIndex(page => page.split("\n").includes(tag) && page.includes("Valve timing diagram"));
+  assert.ok(index >= 0, "Missing timing diagram for " + tag);
+  const lines = pdfLines(pdf.streams[index]);
+  const grid = lines.filter(line => line.from.x === line.to.x && !line.dash.length
+    && line.color[0] > 0.8 && line.color[0] < 0.9 && line.from.y - line.to.y >= 32);
+  const rows = [...new Set(grid.map(line => line.from.y))].map(top => {
+    const ticks = grid.filter(line => line.from.y === top);
+    return { top, bottom: ticks[0].to.y, xs: ticks.map(line => line.from.x) };
+  });
+  const guides = lines.filter(line => line.from.x === line.to.x && line.dash.join() === "4,2.5")
+    .sort((a, b) => a.from.x - b.from.x);
+  assert.ok(rows.length >= 2);
+  for (const [i, row] of rows.entries()) {
+    assert.deepEqual(row.xs, rows[0].xs);
+    if (i) assert.ok(rows[i-1].bottom > row.top);
+  }
+  for (const line of guides) {
+    assert.ok(line.from.y >= rows[0].top && line.to.y <= rows.at(-1).bottom);
+    assert.ok(!lines.some(other => other.from.x === line.from.x && other.to.x === line.from.x && other.dash.join() === "2,2"),
+      "do not draw a second dashed line over a shared trigger");
+  }
+  const at = fraction => rows[0].xs[0] + fraction * (rows[0].xs.at(-1) - rows[0].xs[0]);
+  return { page: pdf.pages[index], rows, guides, lines, at };
+}
+
+test("valve timing diagrams align feedback edges, trigger guides, duration arrows and larger positioner tracks", async () => {
   await withFonts(async () => {
     const state = reportValveState(), run = state.testRuns[0];
     const graphOrders = { [run.id]: Object.fromEntries(run.devices.map(device =>
@@ -2050,19 +2078,26 @@ test("dual solenoids pair CLOSE then OPEN with feedback and center a larger POS 
     assert.doesNotMatch(pdf.text, /-log-Skid|[.]csv|Initial (?:value|state)|Style:/i);
     assert.match(pdf.text, /Device name\nSlot\nChannels\nTest Result/);
     assert.match(pdf.text, /Positioner calibration and valve travel times/);
-    for (const tag of ["V-3541", "V-3511"]) {
-      const titles = ["-CLOSE", "-CLOSE_FB", "-OPEN", "-OPEN_FB", "-POS"].map(suffix => tag + suffix);
-      const plots = titles.map(title => readPlot(pdf, title));
-      const [close, closeFb, open, openFb, pos] = plots;
-      const page = pdf.pages[pos.page];
-      assert.deepEqual(page.split("\n").filter(text => titles.includes(text)), titles);
-      assert.ok(plots.every(plot => plot.page === pos.page));
-      assert.equal(close.top, closeFb.top);
-      assert.equal(open.top, openFb.top);
-      assert.ok(close.bottom > open.top && open.bottom > pos.top);
-      assert.ok(pos.width > 2 * close.width && pos.height > close.height);
-      for (const [left, right] of [[close, closeFb], [open, openFb], [pos, pos]])
-        assert.ok(Math.abs((left.left + right.right) / 2 - 396) < 0.01);
+    for (const tag of ["V-3541", "V-3511", "V-3511-Y"]) {
+      const dual = tag !== "V-3511-Y";
+      const titles = (dual ? ["-CLOSE", "-CLOSE_FB", "-OPEN", "-OPEN_FB", "-POS"] : ["", "_FB", "-POS"])
+        .map(suffix => tag + suffix);
+      const { page, rows, guides, lines, at } = readDiagram(pdf, tag);
+      assert.deepEqual(page.split("\n").slice(page.split("\n").indexOf(tag) + 1).filter(text => titles.includes(text)), titles);
+      assert.equal(rows.length, titles.length);
+      assert.equal(page.match(/^\d\d:\d\d:\d\d$/gm).length, rows[0].xs.length, "one shared clock");
+      assert.ok(rows.at(-1).top - rows.at(-1).bottom > rows[0].top - rows[0].bottom);
+      assert.equal(guides.length, 2);
+      for (const [i, time] of [1, 12].entries()) {
+        const x = guides[i].from.x;
+        const fb = rows[dual && !i ? 3 : 1];
+        assert.ok(Math.abs(x - at(time / (dual ? 18 : 16))) < 0.01);
+        assert.ok(lines.some(l => l.from.x === x && l.to.x === x && !l.dash.length
+          && l.from.y < fb.top && l.from.y > fb.bottom && l.to.y !== l.from.y), "measured feedback transition");
+        assert.ok(lines.some(l => l.from.x === x && l.from.y === l.to.y && l.to.x - x > 10
+          && l.from.y < rows.at(-2).bottom && l.from.y > rows.at(-1).top), "duration arrow starts on trigger");
+      }
+      assert.match(page, /Feedback trigger/);
       assert.match(page, /Opening time\n2 s\nClosing time\n3 s/);
       assert.match(page, /mA\n0\n5\n10\n15\n20\n25\n/);
       assert.match(page, /V\n0\n0\.1\n0\.2\n0\.3\n/);
@@ -2073,11 +2108,64 @@ test("dual solenoids pair CLOSE then OPEN with feedback and center a larger POS 
       assert.doesNotMatch(page, /Calculations -|Not tested/);
       assert.ok(!pdf.text.includes(tag + " (continued)"));
     }
-    const single = readPlot(pdf, "V-3511-Y_FB");
-    const pos = readPlot(pdf, "V-3511-Y-POS");
-    assert.equal(single.top, pos.top, "an annotated graph does not displace its plot below its neighbor");
-    assert.ok(pos.left < single.left, "other valves keep the saved order");
     assert.deepEqual({ state, graphOrders }, before);
+  });
+});
+
+test("timing diagrams respect normally open strokes and omit cropped, unresolved or unrelated starts", async () => {
+  await withFonts(async () => {
+    const state = valveFixture(["V-3501-Y"]), run = state.testRuns[0], device = run.devices[0];
+    state.project.status = "draft";
+    const [open, close] = run.graphTools.graphs[0].measurements;
+    const range = {startMs: startMs + 5000, endMs: startMs + 19000};
+    const timeRanges = { [run.id]: { [device.id]: range } };
+    const diagram = async options => readDiagram(await pdfContent(await createTestReportPdf({ state, preview: true, ...options })), device.name);
+    const cropped = await diagram({ timeRanges });
+    assert.equal(cropped.guides.length, 1);
+    assert.ok(Math.abs(cropped.guides[0].from.x - cropped.at(0.5)) < 0.01, "falling edge at 12 s");
+    open.start.threshold = -1;
+    close.start = {kind:"time", timeMs:startMs + 1000};
+    const other = await diagram();
+    assert.equal(other.guides.length, 0);
+    assert.doesNotMatch(other.page, /Feedback trigger/);
+    assert.match(other.page, /Open Time: Unresolved/);
+  });
+});
+
+test("selected feedback points and repeated calculations share one guide even for zero travel time", async () => {
+  await withFonts(async () => {
+    const state = valveFixture(["V-3571-Y"]), run = state.testRuns[0], device = run.devices[0];
+    const graph = run.graphTools.graphs[0], open = graph.measurements[0];
+    open.start = createPointEndpoint(run, device.id, open.start.graphKey, 0);
+    graph.measurements = [open, { ...open, id: "again", name: "Verification" }];
+    const { guides, page } = readDiagram(await pdfContent(await createTestReportPdf({ state })), device.name);
+    assert.equal(guides.length, 1);
+    assert.match(page, /Verification: 0 s/);
+  });
+});
+
+test("long valve calculations continue with their shared axis and visible trigger on each page", async () => {
+  await withFonts(async () => {
+    const state = reportValveState(), run = state.testRuns[0], device = run.devices[0];
+    const graph = run.graphTools.graphs[0];
+    run.devices = [device];
+    run.graphTools.graphs = [graph];
+    graph.name = "Positioner current trend";
+    graph.measurements = Array.from({ length: 12 }, (_, i) => ({
+      ...graph.measurements[i % 2], name: "Travel check " + (i + 1), id: "sample" + i,
+    }));
+    const pdf = await pdfContent(await createTestReportPdf({ state }));
+    const pages = pdf.pages.filter(page => page.includes("Valve timing diagram"));
+    assert.ok(pages.length > 1);
+    for (const page of pages) {
+      assert.match(page, /V-3541-CLOSE_FB/);
+      assert.match(page, /V-3541-OPEN_FB/);
+      assert.match(page, /Positioner current trend\nTag: V-3541-POS/);
+      assert.match(page, /Feedback trigger/);
+      assert.equal(page.match(/^\d\d:\d\d:\d\d$/gm).length, 7);
+    }
+    for (const measurement of graph.measurements)
+      assert.equal(pages.filter(page => page.includes(measurement.name + ": ")).length, 1);
   });
 });
 
